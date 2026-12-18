@@ -1,0 +1,68 @@
+# Статистика: stat.gov.kz, Талдау, qamqor.gov.kz
+
+Все три источника работают без входа, без ЭЦП и без капчи. Браузер для них не нужен.
+
+Запросы найдены и проверены из браузера 18.12.2026 (fetch со страницы сайта).
+Перед первым использованием запустить каждый файл напрямую (`python taldau.py` и т.д.)
+и сверить с проверочными значениями ниже.
+
+Зависимости: `requests`, `beautifulsoup4`.
+
+## stat_gov_kz.py: поиск по сайту stat.gov.kz
+
+| Функция | Запрос |
+|---|---|
+| `search_site(query, how="r", date_range="all", page=1)` | `GET https://stat.gov.kz/ru/search/index.php?q=...&s=&how=r\|d&dateRange=...&PAGEN_1=N` |
+
+- `how`: `r` по релевантности, `d` по дате.
+- `dateRange`: all, today, yesterday, lastWeek, lastTwoWeeks, lastMonth, lastThreeMonths, lastSixMonths, lastYear, lastTwoYears, lastThreeYears.
+- Ответ HTML (Bitrix). Всего результатов в тексте "Всего результатов поиска: N", элементы `.search-page .search-item`: `h4 a`, `.search-preview`, `.search-item-meta` ("Изменено: дд.мм.гггг Расположение: ...").
+- Около 5 результатов на страницу. Ссылки ведут на публикации и на файлы `/upload/iblock/...xlsx`.
+- Проверка: "инвестиции в основной капитал Павлодарская", how=d: 58 результатов, первый "Об инвестициях в основной капитал в РК (январь-октябрь 2026г.)", изменено 17.11.2026.
+
+## taldau.py: открытый API Талдау
+
+Официальное описание: https://taldau.stat.gov.kz/ru/Api/Dev. JSON, без ключа. Языки: `/ru/`, `/kk/`, `/en/`.
+
+| Функция | Запрос |
+|---|---|
+| `search_indicator(keyword)` | `GET /ru/Api/Search?keyword=...` |
+| `get_periods(index_id)` | `GET /ru/Api/GetPeriodList?indexId=...` |
+| `get_segments(index_id, period_id)` | `GET /ru/Api/GetSegmentList?indexId=...&periodId=...` |
+| `get_attributes(index_id, period_id)` | `GET /ru/Api/GetIndexAttributes?periodId=...&measureID=1&measureKFC=1&indexId=...` |
+| `get_index_periods(index_id, period_id, segment)` | `GET /ru/Api/GetIndexPeriods?p_measure_id=1&p_index_id=...&p_period_id=...&p_terms=...&p_term_id=...&p_dicIds=...` |
+| `get_tree(index_id, period_id, segment, parent_id)` | `GET /ru/Api/GetIndexTreeData?<те же параметры>&idx=...&p_parent_id=...` |
+| `get_region_values(index_id, region_id)` | обертка: срез по регионам, даты, дерево |
+| `region_feed(region_id)` | `GET /ru/Api/IndexFeed?pageType=Region&periodID=7&termID=...` (RSS) |
+| `industry_feed(industry_id)` | `GET /ru/Api/IndexFeed?pageType=Branch&periodID=7&termID=...` (RSS) |
+
+- Периоды: 7 Год, 4 Месяц, 8 Месяц с накоплением.
+- `dicId` и `termIds` из GetSegmentList приходят как "68 + 1212 + 459" и "741880,741885,807855"; модуль сам приводит к "68,1212,459".
+- Дерево: `p_parent_id=` пусто дает РК (741880), `741880` дает области, id области дает города и районы. Значения в ключах `y122025`.
+- Коды регионов в словаре `REGIONS` (например, Павлодарская 263009).
+- Проверка, показатель 701827 "Инвестиции в основной капитал" (код 161101), год, тенге:
+  Павлодарская область 2023 = 797 474 875 000, 2024 = 839 747 433 000, 2025 = 1 339 114 517 000.
+- Ответ GetIndexAttributes содержит паспорт показателя, в том числе контакты ответственного сотрудника. Эти поля не выводить.
+
+## qamqor.py: правовая статистика (qamqor.gov.kz/crimestat)
+
+Страница показателей берет данные из статичных файлов.
+
+| Функция | Запрос |
+|---|---|
+| `get_meta()` | `GET https://qamqor.gov.kz/crimestat/data/data.json` |
+| `get_month(category, month)` | `GET https://qamqor.gov.kz/crimestat/data/<category>/m<1..12>.csv` |
+| `get_value(category, row, organ, year, month)` | выборка из CSV |
+| `compare_years(category, row, organ, month)` | ряд по годам за один и тот же период |
+| `find_organ(text)` | поиск кода региона или района по названию |
+
+- Категории: criminal (уголовная), administrative (административная), accident (ДТП), civil (гражданская), ersop (проверки бизнеса).
+- CSV: `d_month,d_year,d_row,d_organ,d_sum`, значения нарастающим итогом с начала года, все годы с 2015 в одном файле.
+- `d_organ`: 19 РК, 4 цифры регион, 6 цифр город или район. Справочник 460 районов в `qamqor_areas.json` (снят со страницы, словарь интерфейса ru.areas).
+- Расшифровка `d_row` по категориям в словаре `ROWS`.
+- На 18.12.2026 последние месяцы: criminal и accident ноябрь 2026, administrative, civil, ersop сентябрь 2026.
+- Проверка, criminal, m11, строка 1 "Всего": РК 2026 = 102 373 (совпадает с графиком "102 тыс."), РК 2025 = 116 032, Павлодарская (1955) 2026 = 4 118.
+
+## Что только через браузер
+
+Ничего. Капчи, входа и ЭЦП на этих запросах нет.

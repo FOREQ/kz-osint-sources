@@ -59,7 +59,16 @@
 | Источник | Ссылка | Доступ | Для чего |
 |---|---|---|---|
 | Бюро национальной статистики | [stat.gov.kz](https://stat.gov.kz) | Без входа | Ввод объектов, инвестиции, цены по регионам |
+| Талдау, открытый API статистики | [taldau.stat.gov.kz](https://taldau.stat.gov.kz) | Без входа | Ряды показателей по регионам, городам и районам |
 | Поиск по статорганам Центральной Азии | [cse.google.com](https://cse.google.com/cse?cx=a72e762da6ab1440a) | Без входа | Поиск сразу по сайтам статорганов региона |
+
+## Экономика и жилье
+
+| Источник | Ссылка | Доступ | Для чего |
+|---|---|---|---|
+| Национальный Банк | [nationalbank.kz](https://nationalbank.kz) | Без входа | Базовая ставка, официальные курсы, кредиты и ипотека |
+| ЕНПФ, показатели | [enpf.kz](https://www.enpf.kz/ru/indicators) | Без входа | Изъятия пенсионных накоплений на жилье и лечение по регионам |
+| Krisha.kz | [krisha.kz](https://krisha.kz/analytics/) | Аналитика без входа, поиск через браузер | Средняя цена 1 кв. м, объявления о продаже и аренде |
 
 ## Домены
 
@@ -77,3 +86,149 @@
 3. Разрешения: elicense.kz по БИН.
 4. Деньги и решения: adilet, legalacts, budget.egov.kz, invest.gov.kz, zakup.gov.kz.
 5. Цифры по региону: stat.gov.kz.
+
+## MCP-сервер
+
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 95 инструментов по 24 сайтам.
+
+```
+kz-osint-sources/
+  README.md            этот файл
+  AGENTS.md            инструкция для агентов: правила и порядок ремонта
+  requirements.txt     зависимости
+  mcp/server.py        MCP-сервер (stdio), подключает все модули
+  mcp/selfcheck.py     проверка: по одному запросу на каждый источник
+  sources/
+    companies/         KASE, депозитарий финотчетности, data.egov.kz, КГД, elicense
+    land/              ЕГКН, АИС ГЗК
+    procurement/       zakup.gov.kz
+    law/               zan.gov.kz, adilet, legalacts
+    budget/            budget.egov.kz, dialog.egov.kz, invest.gov.kz
+    stats/             Талдау, stat.gov.kz, qamqor
+    economy/           Национальный Банк, ЕНПФ, Krisha
+    whois/             KazNIC, PS.kz, Hoster.kz, whois.kz
+```
+
+В каждой папке модули Python и README: что ищет каждая функция, какой запрос шлет, пример ответа, ограничения и контрольные значения.
+
+### Инструменты
+
+Имена инструментов: `<источник>_<функция>`. Описание каждого инструмента на русском, с аргументами.
+
+| Модуль | Источник | Число | Инструменты |
+|---|---|---|---|
+| `companies/kase.py` | KASE, эмитенты | 9 | `kase_list_issuers`, `kase_find_issuer`, `kase_get_issuer`, `kase_get_shareholders`, `kase_get_fin_data`, `kase_get_profiles`, `kase_get_documents`, `kase_get_securities`, `kase_get_news` |
+| `companies/dfo_opi.py` | Депозитарий финансовой отчетности | 6 | `dfo_find_company`, `dfo_get_report_types`, `dfo_get_reports`, `dfo_get_report_sections`, `dfo_get_profile_page`, `dfo_company_reports` |
+| `companies/data_egov.py` | Портал открытых данных | 4 | `data_egov_find_datasets`, `data_egov_get_mapping`, `data_egov_query_dataset`, `data_egov_find_company` |
+| `companies/kgd.py` | КГД, поиск налогоплательщика | 1 | `kgd_find_taxpayer` |
+| `companies/elicense.py` | Электронное лицензирование | 1 | `elicense_find_licenses` |
+| `land/egkn_gov4c.py` | Публичная кадастровая карта ЕГКН | 6 | `egkn_search`, `egkn_get_parcel`, `egkn_parcels_at`, `egkn_parcels_at_xy`, `egkn_list_districts`, `egkn_wms_map_url` |
+| `land/aisgzk.py` | Кадастровая карта АИС ГЗК | 3 | `aisgzk_service_layers`, `aisgzk_layer_for_district`, `aisgzk_get_parcel` |
+| `procurement/zakup_gov_kz.py` | Единая платформа закупок | 9 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_dict_values` |
+| `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
+| `law/adilet.py` | Әділет | 3 | `adilet_url`, `adilet_parse_number`, `adilet_find_zan_id` |
+| `law/legalacts.py` | Открытые НПА | 2 | `legalacts_search_drafts`, `legalacts_get_draft` |
+| `budget/budget_egov.py` | Открытые бюджеты | 2 | `budget_search`, `budget_get_program` |
+| `budget/dialog_egov.py` | Открытый диалог | 2 | `dialog_search`, `dialog_get_page` |
+| `budget/invest_gov.py` | Kazakh Invest | 4 | `invest_search_site`, `invest_list_press_releases`, `invest_list_projects`, `invest_get_project` |
+| `stats/taldau.py` | Талдау | 10 | `taldau_search_indicator`, `taldau_get_periods`, `taldau_get_segments`, `taldau_get_attributes`, `taldau_get_index_periods`, `taldau_get_tree`, `taldau_find_region_segment`, `taldau_get_region_values`, `taldau_region_feed`, `taldau_industry_feed` |
+| `stats/stat_gov_kz.py` | Бюро национальной статистики | 1 | `stat_search_site` |
+| `stats/qamqor.py` | Правовая статистика | 6 | `qamqor_organ_name`, `qamqor_find_organ`, `qamqor_get_meta`, `qamqor_get_month`, `qamqor_get_value`, `qamqor_compare_years` |
+| `economy/nationalbank.py` | Национальный Банк | 7 | `nbk_key_rates`, `nbk_base_rate_history`, `nbk_current_base_rate`, `nbk_exchange_rates`, `nbk_exchange_rate_history`, `nbk_bank_loans`, `nbk_mortgage_loans` |
+| `economy/enpf.py` | ЕНПФ | 3 | `enpf_withdrawals`, `enpf_housing_withdrawals_by_region`, `enpf_indicator` |
+| `economy/krisha.py` | Krisha.kz | 6 | `krisha_price_per_m2_trend`, `krisha_listing_views`, `krisha_price_analysis`, `krisha_search_url`, `krisha_parse_search_html`, `krisha_search_listings` |
+| `whois/nic_kz.py` | KazNIC, реестр .kz | 4 | `nic_whois`, `nic_rdap`, `nic_whois_port43`, `nic_new_domains` |
+| `whois/ps_kz.py` | PS.kz | 1 | `ps_whois` |
+| `whois/hoster_kz.py` | Hoster.kz | 1 | `hoster_whois` |
+| `whois/whois_kz.py` | WhoisKZ | 1 | `whoiskz_whois` |
+
+### Ключи
+
+| Переменная | Для чего | Как получить |
+|---|---|---|
+| `DATA_EGOV_API_KEY` | `data_egov_get_mapping`, `data_egov_query_dataset`, `data_egov_find_company` | Бесплатно после регистрации на data.egov.kz. Без ключа работает только `data_egov_find_datasets` |
+| `KGD_PORTAL_TOKEN` | `kgd_find_taxpayer` | По заявке на странице «API сервисы» КГД. Без токена поиск налогоплательщика только вручную на сайте |
+| `KGD_PORTAL_HOST` | хост API КГД | Нужна, только если отличается от `https://kgd.gov.kz` |
+
+Без ключа инструмент не падает, а отвечает, какую переменную задать.
+
+### Что только через браузер
+
+- **elicense.kz:** форма поиска закрыта капчей. `elicense_find_licenses` возвращает адрес и шаги для ручного поиска.
+- **Поиск объявлений Krisha:** закрыт проверкой браузера. `krisha_search_url` собирает адрес поиска, страницу открывают в браузере, а ее HTML передают в `krisha_parse_search_html`. Аналитика цен, просмотры и сравнение цены работают без браузера.
+- **Договоры на zakup.gov.kz:** `zakup_list_contracts` отдает только общий список по страницам, поиска по словам и организации у API нет. Договоры конкретной организации и их тексты смотрят на сайте.
+- **КГД без токена** и **data.egov.kz без ключа:** только вручную на сайте, там капча.
+- **adilet.zan.kz:** сайт подписан национальным удостоверяющим центром РК, и без его корневого сертификата браузер и Python не открывают сайт. Тексты тех же актов отдает `zan_*`.
+
+## Подключение
+
+Нужен Python 3.10 или новее.
+
+```bash
+git clone https://github.com/FOREQ/kz-osint-sources.git
+cd kz-osint-sources
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS и Linux: source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+### Первый прогон
+
+Модули написаны по запросам, которые страницы сайтов делали в браузере 18.12.2026. Из среды, где их собирали, казахстанские сайты недоступны, поэтому сами модули еще не запускались. Первый прогон нужно сделать локально:
+
+```bash
+python mcp/server.py --list      # список инструментов, сеть не нужна
+python mcp/selfcheck.py          # по одному запросу на каждый источник
+python mcp/selfcheck.py kase nbk # только выбранные источники
+```
+
+Результат сверяйте с контрольными значениями в README папки источника (`sources/<тема>/README.md`): там записаны цифры и ответы, которые сайты показывали в день проверки. Если источник не прошел, порядок ремонта описан в [AGENTS.md](AGENTS.md).
+
+Некоторые сайты отвечают только на запросы из Казахстана или медленно (zakup.gov.kz до 40 секунд на ответ).
+
+### Подключение к клиенту
+
+Сервер работает через stdio. В `command` укажите Python из виртуального окружения, в `args` полный путь к `mcp/server.py`.
+
+Клиенты с JSON-конфигом (раздел `mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "kz-osint": {
+      "command": "/путь/к/kz-osint-sources/.venv/bin/python",
+      "args": ["/путь/к/kz-osint-sources/mcp/server.py"],
+      "env": {
+        "DATA_EGOV_API_KEY": "",
+        "KGD_PORTAL_TOKEN": ""
+      }
+    }
+  }
+}
+```
+
+На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.kz-osint]
+command = "/путь/к/kz-osint-sources/.venv/bin/python"
+args = ["/путь/к/kz-osint-sources/mcp/server.py"]
+
+[mcp_servers.kz-osint.env]
+DATA_EGOV_API_KEY = ""
+KGD_PORTAL_TOKEN = ""
+```
+
+Пустые ключи можно не указывать: соответствующие инструменты ответят, что ключ не задан.
+
+Дополнительные настройки сервера через переменные окружения: `KZ_OSINT_TIMEOUT` (предел времени одного вызова, по умолчанию 120 секунд) и `KZ_OSINT_MAX_CHARS` (предел длины ответа, по умолчанию 60 000 символов, длинный ответ обрезается с пометкой).
+
+### Если инструмент сломался
+
+Сайты меняют дизайн и адреса запросов. Тогда инструмент возвращает не трейсбек, а сообщение: какой сайт и функция не сработали, что случилось (нет сети, сменился адрес, изменился формат ответа, не задан ключ), где лежат модуль и README и как починить. Агент с доступом к браузеру может починить модуль сам: открыть сайт, выполнить тот же поиск, найти новый запрос в сетевых запросах страницы, обновить модуль и сверить результат с контрольными значениями. Полный порядок в [AGENTS.md](AGENTS.md).
+
+## Данные о людях
+
+Сервер ищет сведения об организациях, земле, деньгах и решениях государства. Данные о частных лицах (ИИН, телефоны, домашние адреса) модули не собирают, разделы сайтов с такими данными не читают, а в ответах Открытого диалога ИИН и телефоны скрываются.

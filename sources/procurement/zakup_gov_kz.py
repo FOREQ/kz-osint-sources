@@ -1,0 +1,154 @@
+"""Единая платформа закупок zakup.gov.kz: поиск лотов, объявлений, пунктов
+планов, организаций, реестра недобросовестных поставщиков и договоров.
+
+Что проверено 18.12.2026 из браузера (без входа, без ЭЦП, без капчи):
+- сайт сам ходит в открытый JSON API /api/core/api/public/...;
+- поиск по словам: параметр q (лоты, объявления, планы, организации);
+- постраничность: limit и offset, ответ {count, next, previous, facets, results};
+- сортировка: ordering, например ordering=-total_price;
+- API строгий: лишний параметр дает 400 "Unrecognized query parameters: ...".
+  У договоров (contracts) не принимаются q, search, supplier_bin,
+  customer_id__in, supplier_id__in, organizer_id__in;
+- API медленный: отдельные ответы идут 10..40 секунд, таймаут ставить большой.
+Запросы описаны по наблюдению в браузере.
+"""
+from __future__ import annotations
+
+from typing import Iterable
+
+import requests
+
+BASE = "https://zakup.gov.kz/api/core/api"
+PUBLIC = BASE + "/public"
+HEADERS = {"User-Agent": "Mozilla/5.0 (kz-osint-sources)", "Accept": "application/json"}
+TIMEOUT = 60
+
+# Площадки (system_id). Так их передает сам сайт: system_id__in=1__2__3__6__7
+# 1 Госзакупки, 2 Самрук-Казына, 3 Митворк (SKK), 6 ФСМС, 7 СК-Фармация.
+# Точные id и названия: dict_values("systems").
+ALL_SYSTEMS = (1, 2, 3, 6, 7)
+
+# Поля лота, которые возвращаем по умолчанию (остальные доступны через raw=True)
+LOT_FIELDS = (
+    "id", "lot_number", "name_ru", "description_ru", "organization_name",
+    "announcement_id", "announcement_number", "announcement_name_ru",
+    "purchase_method_name", "status_name", "total_price", "quantity",
+    "offer_start_date", "offer_end_date", "announcement_publish_date",
+    "results_publication_date", "delivery_addresses", "enstrus", "system",
+)
+
+
+def _join(ids: Iterable[int | str]) -> str:
+    """Списки id сайт склеивает через два подчеркивания: 1__2__3."""
+    return "__".join(str(i) for i in ids)
+
+
+def _get(path: str, params: dict | None = None) -> dict | list:
+    r = requests.get(path, params=params or {}, headers=HEADERS, timeout=TIMEOUT)
+    if r.status_code == 400:
+        raise ValueError(f"zakup.gov.kz отклонил параметры: {r.text[:300]}")
+    r.raise_for_status()
+    return r.json()
+
+
+def _page(endpoint: str, query: str | None, limit: int, offset: int,
+          ordering: str | None, filters: dict | None) -> dict:
+    params: dict = {"limit": limit, "offset": offset}
+    if query:
+        params["q"] = query
+    if ordering:
+        params["ordering"] = ordering
+    for k, v in (filters or {}).items():
+        if isinstance(v, (list, tuple, set)):
+            v = _join(v)
+        params[k] = v
+    return _get(f"{PUBLIC}/{endpoint}/", params)
+
+
+def _slim(item: dict, fields: Iterable[str]) -> dict:
+    return {k: item.get(k) for k in fields if k in item}
+
+
+def search_lots(query: str, systems: Iterable[int] = ALL_SYSTEMS, limit: int = 10,
+                offset: int = 0, ordering: str | None = None,
+                filters: dict | None = None, raw: bool = False) -> dict:
+    """Поиск лотов.
+    GET /api/core/api/public/lots/?limit=10&offset=0&q=<слова>&system_id__in=1__2__3__6__7
+    filters: любые фильтры сайта, например
+      {"status_id__in": [..], "purchase_method_id__in": [..],
+       "total_price__gte": 1000000, "offer_end_date__gte": "2026-12-01",
+       "delivery_region_id__in": [..], "year_id__in": [..]}
+    Проверка 18.12: q="центр обработки данных" дал count=30."""
+    f = dict(filters or {})
+    if systems:
+        f["system_id__in"] = list(systems)
+    data = _page("lots", query, limit, offset, ordering, f)
+    if not raw:
+        data["results"] = [_slim(x, LOT_FIELDS) for x in data.get("results", [])]
+    return data
+
+
+def get_lot(lot_id: int) -> dict:
+    """Карточка лота. GET /api/core/api/public/lots/<id>/ (id из search_lots)."""
+    return _get(f"{PUBLIC}/lots/{lot_id}/")
+
+
+def search_announcements(query: str | None = None, limit: int = 10, offset: int = 0,
+                         ordering: str | None = None, filters: dict | None = None) -> dict:
+    """Поиск объявлений. GET /api/core/api/public/announcements/?limit=&offset=&q=
+    Без q отдает все объявления (на 18.12 около 14,4 млн).
+    Проверка: q="центр обработки данных" дал count=279."""
+    return _page("announcements", query, limit, offset, ordering, filters)
+
+
+def get_announcement(announcement_id: int) -> dict:
+    """Карточка объявления. GET /api/core/api/public/announcements/<id>/
+    (id это announcement_id из лота или id из search_announcements)."""
+    return _get(f"{PUBLIC}/announcements/{announcement_id}/")
+
+
+def search_plan_items(query: str, limit: int = 10, offset: int = 0,
+                      ordering: str | None = None, filters: dict | None = None) -> dict:
+    """Пункты годовых планов закупок. GET /api/core/api/public/plan-items/?q="""
+    return _page("plan-items", query, limit, offset, ordering, filters)
+
+
+def search_organizations(query: str, limit: int = 10, offset: int = 0) -> dict:
+    """Организации (заказчики, организаторы, поставщики) по названию или БИН.
+    GET /api/core/api/public/organizations/?q=
+    Поля: id, external_id, iin_bin, name, full_name, kato, is_customer,
+    is_organizer, is_supplier, is_resident, register_year и др.
+    Проверка: q="Казахтелеком" дал count=28."""
+    return _page("organizations", query, limit, offset, None, None)
+
+
+def list_unreliable_suppliers(limit: int = 10, offset: int = 0) -> dict:
+    """Реестр недобросовестных участников (РНУ).
+    GET /api/core/api/public/rnus/list/?limit=&offset= (на 18.12 count=16407).
+    Поиск q здесь не проверялся."""
+    return _get(f"{PUBLIC}/rnus/list/", {"limit": limit, "offset": offset})
+
+
+def list_contracts(limit: int = 10, offset: int = 0, ordering: str | None = None,
+                   filters: dict | None = None) -> dict:
+    """Договоры. GET /api/core/api/public/contracts/?limit=&offset=
+    Поиска по словам нет (q дает 400). Фильтры по заказчику и поставщику
+    (customer_id__in, supplier_id__in, organizer_id__in) тоже дали 400.
+    В коде сайта встречаются sign_date__gte/lte, contract_status_id__in,
+    contract_price_with_vat__gte/lte, year_id__in; они не проверялись."""
+    return _page("contracts", None, limit, offset, ordering, filters)
+
+
+def dict_values(name: str) -> list | dict:
+    """Справочники сайта. GET /api/core/api/dicts/<name>/
+    Имена: katos, purchase-types, purchase-methods, lot-statuses,
+    announcement-statuses, contract-statuses, systems, years, enstrus,
+    purchase-subjects, countries, months, fkrb и др. Отвечают медленно."""
+    return _get(f"{BASE}/dicts/{name}/")
+
+
+if __name__ == "__main__":
+    import json
+    res = search_lots("центр обработки данных", limit=3)
+    print(res.get("count"))
+    print(json.dumps(res.get("results", [])[:1], ensure_ascii=False, indent=2))

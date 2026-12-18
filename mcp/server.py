@@ -1,0 +1,384 @@
+"""MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
+
+Запуск (stdio):
+    python mcp/server.py            запустить сервер
+    python mcp/server.py --list     показать инструменты и выйти
+
+Каждая функция из sources/<папка>/<модуль>.py становится инструментом
+с именем <префикс>_<функция>, например kase_find_issuer или zakup_search_lots.
+
+Если сайт поменял запрос или верстку, инструмент возвращает не трейсбек,
+а сообщение: какой сайт и функция сломались, где лежат модуль и README
+и как починить модуль через браузер. Подробный порядок в AGENTS.md.
+
+Переменные окружения:
+    DATA_EGOV_API_KEY   ключ API data.egov.kz (для query_dataset, find_company, get_mapping)
+    KGD_PORTAL_TOKEN    токен API КГД (для kgd_find_taxpayer)
+    KGD_PORTAL_HOST     адрес портала КГД, если отличается от https://kgd.gov.kz
+    KZ_OSINT_TIMEOUT    предел времени одного вызова, секунды (по умолчанию 120)
+    KZ_OSINT_MAX_CHARS  предел длины ответа, символы (по умолчанию 60000)
+"""
+from __future__ import annotations
+
+import collections.abc
+import functools
+import importlib
+import inspect
+import json
+import os
+import sys
+import typing
+from pathlib import Path
+
+import anyio
+import anyio.to_thread
+
+try:  # SDK 2.x
+    from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver.exceptions import ToolError as _ToolError
+except ImportError:  # SDK 1.x
+    from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp.exceptions import ToolError as _ToolError
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCES_DIR = ROOT / "sources"
+TIMEOUT = float(os.environ.get("KZ_OSINT_TIMEOUT", "120"))
+MAX_CHARS = int(os.environ.get("KZ_OSINT_MAX_CHARS", "60000"))
+
+# Параметры, которые не показываем агенту: ключи берутся из окружения,
+# сетевой таймаут задает сам сервер, GraphQL-запрос PS.kz зашит в модуль.
+HIDDEN_PARAMS = {"api_key", "token", "timeout"}
+
+
+class Source(typing.NamedTuple):
+    folder: str
+    module: str
+    prefix: str
+    site: str
+    title: str
+    functions: tuple[str, ...]
+    note: str = ""
+    hidden: tuple[str, ...] = ()
+
+
+SOURCES: list[Source] = [
+    # Компании
+    Source("companies", "kase", "kase", "https://kase.kz/ru/listing/issuers", "KASE, эмитенты",
+           ("list_issuers", "find_issuer", "get_issuer", "get_shareholders", "get_fin_data",
+            "get_profiles", "get_documents", "get_securities", "get_news"),
+           "Только компании с листингом на бирже. БИН в ответах нет, связывать по названию."),
+    Source("companies", "dfo_opi", "dfo", "https://opi.dfo.kz/ru/opi", "Депозитарий финансовой отчетности",
+           ("find_company", "get_report_types", "get_reports", "get_report_sections",
+            "get_profile_page", "company_reports")),
+    Source("companies", "data_egov", "data_egov", "https://data.egov.kz", "Портал открытых данных",
+           ("find_datasets", "get_mapping", "query_dataset", "find_company"),
+           "Все функции, кроме find_datasets, требуют ключ API в переменной DATA_EGOV_API_KEY."),
+    Source("companies", "kgd", "kgd", "https://kgd.gov.kz/ru/pages/info-services/find-taxpayer",
+           "КГД, поиск налогоплательщика", ("find_taxpayer",),
+           "Требует токен API КГД в переменной KGD_PORTAL_TOKEN. Без токена только вручную в браузере."),
+    Source("companies", "elicense", "elicense", "https://elicense.kz/LicensingContent/SimpleSearchLicense",
+           "Электронное лицензирование", ("find_licenses",),
+           "Только через браузер: форма закрыта капчей. Инструмент возвращает адрес и шаги."),
+    # Земля
+    Source("land", "egkn_gov4c", "egkn", "https://map.gov4c.kz/egkn", "Публичная кадастровая карта ЕГКН",
+           ("search", "get_parcel", "parcels_at", "parcels_at_xy", "list_districts", "wms_map_url")),
+    Source("land", "aisgzk", "aisgzk", "https://aisgzk.kz/aisgzk/ru/content/maps", "Кадастровая карта АИС ГЗК",
+           ("service_layers", "layer_for_district", "get_parcel"),
+           "Поиск участка на сайте может отвечать 404, тогда используйте egkn_get_parcel."),
+    # Закупки
+    Source("procurement", "zakup_gov_kz", "zakup", "https://zakup.gov.kz", "Единая платформа закупок",
+           ("search_lots", "get_lot", "search_announcements", "get_announcement", "search_plan_items",
+            "search_organizations", "list_unreliable_suppliers", "list_contracts", "dict_values"),
+           "Тексты договоров на сайте открываются только через браузер."),
+    # Право
+    Source("law", "zan_gov_kz", "zan", "https://zan.gov.kz", "Эталонный контрольный банк НПА",
+           ("search_npa", "get_npa", "get_npa_full_text")),
+    Source("law", "adilet", "adilet", "https://adilet.zan.kz/rus", "Әділет",
+           ("adilet_url", "parse_adilet_number", "find_zan_id")),
+    Source("law", "legalacts", "legalacts", "https://legalacts.egov.kz", "Открытые НПА",
+           ("search_drafts", "get_draft")),
+    # Бюджет и обращения
+    Source("budget", "budget_egov", "budget", "https://budget.egov.kz", "Открытые бюджеты",
+           ("search_budget", "get_budget_program")),
+    Source("budget", "dialog_egov", "dialog", "https://dialog.egov.kz", "Открытый диалог",
+           ("search_dialog", "get_dialog_page"),
+           "ИИН и телефоны в ответах скрываются."),
+    Source("budget", "invest_gov", "invest", "https://invest.gov.kz", "Kazakh Invest",
+           ("search_site", "list_press_releases", "list_invest_projects", "get_invest_project")),
+    # Статистика
+    Source("stats", "taldau", "taldau", "https://taldau.stat.gov.kz", "Талдау, открытый API статистики",
+           ("search_indicator", "get_periods", "get_segments", "get_attributes", "get_index_periods",
+            "get_tree", "find_region_segment", "get_region_values", "region_feed", "industry_feed")),
+    Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск по сайту",
+           ("search_site",)),
+    Source("stats", "qamqor", "qamqor", "https://qamqor.gov.kz/crimestat/ru/indicators", "Правовая статистика",
+           ("organ_name", "find_organ", "get_meta", "get_month", "get_value", "compare_years")),
+    # Экономика и жилье
+    Source("economy", "nationalbank", "nbk", "https://nationalbank.kz", "Национальный Банк",
+           ("key_rates", "base_rate_history", "current_base_rate", "exchange_rates",
+            "exchange_rate_history", "bank_loans", "mortgage_loans")),
+    Source("economy", "enpf", "enpf", "https://www.enpf.kz", "ЕНПФ",
+           ("enpf_withdrawals", "housing_withdrawals_by_region", "indicator")),
+    Source("economy", "krisha", "krisha", "https://krisha.kz", "Krisha.kz",
+           ("price_per_m2_trend", "listing_views", "price_analysis", "search_url",
+            "parse_search_html", "search_listings"),
+           "Поиск объявлений закрыт проверкой браузера: откройте адрес из krisha_search_url в браузере, "
+           "сохраните HTML страницы и передайте его в krisha_parse_search_html."),
+    # Домены
+    Source("whois", "nic_kz", "nic", "https://nic.kz/ru/whois", "KazNIC, реестр .kz",
+           ("whois_kz", "rdap_kz", "whois_port43", "new_domains")),
+    Source("whois", "ps_kz", "ps", "https://www.ps.kz/ru/domains/whois", "PS.kz WHOIS", ("whois_ps",),
+           hidden=("query",)),
+    Source("whois", "hoster_kz", "hoster", "https://hoster.kz/whois/", "Hoster.kz WHOIS", ("whois_hoster",)),
+    Source("whois", "whois_kz", "whoiskz", "https://whois.kz", "WhoisKZ", ("whois_whoiskz",)),
+]
+
+# Короткие имена там, где префикс и имя функции повторяют друг друга.
+TOOL_NAMES = {
+    ("nic_kz", "whois_kz"): "nic_whois",
+    ("nic_kz", "rdap_kz"): "nic_rdap",
+    ("ps_kz", "whois_ps"): "ps_whois",
+    ("hoster_kz", "whois_hoster"): "hoster_whois",
+    ("whois_kz", "whois_whoiskz"): "whoiskz_whois",
+    ("enpf", "enpf_withdrawals"): "enpf_withdrawals",
+    ("adilet", "adilet_url"): "adilet_url",
+    ("adilet", "parse_adilet_number"): "adilet_parse_number",
+    ("budget_egov", "search_budget"): "budget_search",
+    ("budget_egov", "get_budget_program"): "budget_get_program",
+    ("dialog_egov", "search_dialog"): "dialog_search",
+    ("dialog_egov", "get_dialog_page"): "dialog_get_page",
+    ("invest_gov", "list_invest_projects"): "invest_list_projects",
+    ("invest_gov", "get_invest_project"): "invest_get_project",
+}
+
+
+# --------------------------------------------------------------------------- ошибки
+
+class ToolFailure(_ToolError):
+    """Понятное сообщение об ошибке вместо трейсбека: клиент получает текст с isError=true."""
+
+
+def _rel(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+def _repair_steps(src: Source, func: str) -> str:
+    module_path = SOURCES_DIR / src.folder / f"{src.module}.py"
+    readme_path = SOURCES_DIR / src.folder / "README.md"
+    return (
+        "Как починить (подробно в AGENTS.md в корне репозитория):\n"
+        f"1. Открой {src.site} в браузере и выполни тот же поиск вручную, что делает функция {func} "
+        f"(запрос и параметры описаны в начале модуля и в README).\n"
+        "2. Если сайт показал капчу или просит вход, не обходи их: отметь функцию как \"только через браузер\" "
+        "и сообщи пользователю.\n"
+        "3. В сетевых запросах страницы (вкладка Network) найди запрос, который возвращает нужные данные: "
+        "новый адрес, параметры, заголовки или новую разметку.\n"
+        "4. Повтори этот запрос со страницы через fetch и убедись, что он работает без cookie и входа.\n"
+        f"5. Обнови модуль: {_rel(module_path)} (полный путь {module_path}).\n"
+        f"6. Прогони модуль локально (python {_rel(module_path)}) и сверь результат с контрольными "
+        f"значениями в {_rel(readme_path)}. Цифры могли законно измениться: сверяй с тем, что видно на сайте.\n"
+        "7. Обнови дату в строке \"Что проверено\" в модуле и описание запроса в README, затем перезапусти сервер."
+    )
+
+
+def _header(src: Source, tool: str, func: str) -> str:
+    module_path = SOURCES_DIR / src.folder / f"{src.module}.py"
+    return (
+        f"Инструмент {tool} не сработал.\n"
+        f"Сайт: {src.title}, {src.site}\n"
+        f"Функция: {src.module}.{func}\n"
+        f"Модуль: {_rel(module_path)}\n"
+        f"Описание и контрольные значения: {_rel(SOURCES_DIR / src.folder / 'README.md')}\n"
+    )
+
+
+def explain_error(exc: BaseException, src: Source, tool: str, func: str) -> str:
+    """Превращает исключение в сообщение для агента."""
+    import requests  # noqa: PLC0415
+
+    name = type(exc).__name__
+    text = str(exc).strip()[:600] or name
+    head = _header(src, tool, func)
+    repair = _repair_steps(src, func)
+
+    if name == "BrowserRequired":
+        return (head + f"Что случилось: сайт требует проверку браузера ({text}).\n"
+                "Это ожидаемое ограничение, а не поломка. Открой адрес в браузере и прочитай страницу там. "
+                "Для поиска Krisha: сохрани HTML страницы и передай его в krisha_parse_search_html. "
+                "Капчу не обходи.")
+    if "DATA_EGOV_API_KEY" in text or "KGD_PORTAL_TOKEN" in text:
+        return (head + f"Что случилось: не задан ключ доступа. {text}\n"
+                "Это настройка, а не поломка: задай переменную окружения в конфигурации MCP-клиента "
+                "и перезапусти сервер (см. раздел \"Ключи\" в README).")
+    if isinstance(exc, TimeoutError) or isinstance(exc, requests.exceptions.Timeout):
+        return (head + f"Что случилось: сайт не ответил вовремя ({text}).\n"
+                "Повтори вызов позже. Некоторые сайты отвечают только из Казахстана или медленно "
+                "в рабочее время. Если ошибка повторяется и сайт в браузере открывается, значит "
+                "изменился запрос.\n" + repair)
+    if isinstance(exc, requests.exceptions.SSLError):
+        return (head + f"Что случилось: ошибка сертификата ({text}).\n"
+                "Часть госсайтов подписана национальным удостоверяющим центром РК, которого нет "
+                "в стандартном списке доверенных. Не отключай проверку сертификата: установи корневой "
+                "сертификат НУЦ РК в систему или используй другой источник (для НПА это zan_*).")
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return (head + f"Что случилось: нет соединения с сайтом ({text}).\n"
+                "Проверь интернет и открывается ли сайт в браузере. Некоторые сайты закрыты для "
+                "адресов вне Казахстана. Если сайт открывается, а адрес запроса нет, значит он сменился.\n"
+                + repair)
+    if isinstance(exc, requests.exceptions.HTTPError):
+        code = exc.response.status_code if exc.response is not None else None
+        if code in (401, 403, 429):
+            return (head + f"Что случилось: сайт отказал в доступе (HTTP {code}). {text}\n"
+                    "Возможно, нужен ключ, включилась защита от ботов или слишком много запросов. "
+                    "Подожди и повтори. Если в браузере тот же поиск работает без входа, сверь "
+                    "запрос с тем, что шлет страница.\n" + repair)
+        if code is not None and code >= 500:
+            return (head + f"Что случилось: ошибка на стороне сайта (HTTP {code}). Повтори позже. "
+                    "Если ошибка держится, а в браузере сайт работает, значит изменился запрос.\n" + repair)
+        return (head + f"Что случилось: сайт ответил HTTP {code}, похоже, изменился адрес или параметры "
+                f"запроса. {text}\n" + repair)
+    if name == "LayoutChanged" or isinstance(
+            exc, (requests.exceptions.JSONDecodeError, json.JSONDecodeError,
+                  KeyError, IndexError, AttributeError, LookupError)):
+        return (head + f"Что случилось: ответ пришел, но в неожиданном формате ({name}: {text}). "
+                "Скорее всего, сайт сменил дизайн или формат данных.\n" + repair)
+    if isinstance(exc, (ValueError, TypeError)):
+        return (head + f"Что случилось: {name}: {text}\n"
+                "Сначала проверь аргументы вызова (допустимые значения описаны в инструменте). "
+                "Если аргументы верны, значит изменился ответ сайта.\n" + repair)
+    return (head + f"Что случилось: {name}: {text}\n" + repair)
+
+
+# --------------------------------------------------------------------------- обертки
+
+def _clean_annotation(tp):
+    """Iterable[x] -> list[x]: так агенту проще передавать списки."""
+    origin = typing.get_origin(tp)
+    if origin in (collections.abc.Iterable, typing.Iterable):
+        args = typing.get_args(tp)
+        return list[args[0]] if args else list
+    if origin in (typing.Union, getattr(__import__("types"), "UnionType", None)):
+        args = tuple(_clean_annotation(a) for a in typing.get_args(tp))
+        return typing.Union[args]
+    return tp
+
+
+def _to_text(result) -> str:
+    if isinstance(result, str):
+        text = result
+    else:
+        text = json.dumps(result, ensure_ascii=False, default=str, indent=1)
+    if len(text) > MAX_CHARS:
+        text = (text[:MAX_CHARS] + f"\n\n[Ответ обрезан: показано {MAX_CHARS} из {len(text)} символов. "
+                "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.]")
+    return text
+
+
+async def _run_blocking(fn, kwargs):
+    call = functools.partial(fn, **kwargs)
+    with anyio.fail_after(TIMEOUT):
+        try:
+            return await anyio.to_thread.run_sync(call, abandon_on_cancel=True)
+        except TypeError:  # старые версии anyio
+            return await anyio.to_thread.run_sync(call, cancellable=True)
+
+
+def make_tool(src: Source, func_name: str, fn):
+    tool = TOOL_NAMES.get((src.module, func_name), f"{src.prefix}_{func_name}")
+    hints = typing.get_type_hints(fn)
+    sig = inspect.signature(fn)
+    hidden = HIDDEN_PARAMS | set(src.hidden)
+    params = []
+    var_kw = None
+    for p in sig.parameters.values():
+        if p.kind is p.VAR_KEYWORD:
+            var_kw = p.name
+            continue
+        if p.kind is p.VAR_POSITIONAL or (p.name in hidden and p.default is not p.empty):
+            continue
+        ann = _clean_annotation(hints.get(p.name, typing.Any))
+        params.append(p.replace(annotation=ann, kind=p.KEYWORD_ONLY if p.kind is p.KEYWORD_ONLY
+                                else p.POSITIONAL_OR_KEYWORD))
+    if var_kw:
+        params.append(inspect.Parameter(var_kw, inspect.Parameter.KEYWORD_ONLY,
+                                        default=None, annotation=typing.Optional[dict]))
+    new_sig = inspect.Signature(params, return_annotation=str)
+
+    async def wrapper(**kwargs):
+        extra = kwargs.pop(var_kw, None) if var_kw else None
+        if extra:
+            kwargs.update(extra)
+        try:
+            result = await _run_blocking(fn, kwargs)
+        except TimeoutError as exc:
+            raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
+        except Exception as exc:  # noqa: BLE001
+            raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
+        return _to_text(result)
+
+    wrapper.__name__ = tool
+    wrapper.__qualname__ = tool
+    wrapper.__signature__ = new_sig
+    wrapper.__annotations__ = {p.name: p.annotation for p in params} | {"return": str}
+
+    doc = inspect.getdoc(fn) or ""
+    parts = [f"Источник: {src.title} ({src.site})."]
+    if src.note:
+        parts.append(src.note)
+    if doc:
+        parts.append(doc)
+    if var_kw:
+        parts.append(f"Дополнительные параметры передавайте словарем в аргументе {var_kw}.")
+    description = "\n\n".join(parts)
+    return tool, wrapper, description
+
+
+def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
+    tools = []
+    for folder in sorted({s.folder for s in SOURCES}):
+        path = str(SOURCES_DIR / folder)
+        if path not in sys.path:
+            sys.path.append(path)
+    for src in SOURCES:
+        module = importlib.import_module(src.module)
+        for func_name in src.functions:
+            fn = getattr(module, func_name)
+            tool, wrapper, description = make_tool(src, func_name, fn)
+            tools.append((tool, wrapper, description, src))
+    return tools
+
+
+INSTRUCTIONS = (
+    "Казахстанские открытые источники: компании, земля, закупки, НПА, бюджет, статистика, "
+    "экономика и жилье, домены. Имена инструментов: <источник>_<функция>. "
+    "Если инструмент вернул сообщение \"не сработал\", следуй шагам в сообщении: открой сайт "
+    "в браузере, найди новый запрос, обнови модуль в sources/ и сверь с контрольными значениями в README. "
+    "Капчу и вход не обходи. Данные о людях (ИИН, телефоны, адреса) не собирай."
+)
+
+
+def build_server():
+    server = _Server(name="kz-osint-sources", instructions=INSTRUCTIONS)
+    add_params = inspect.signature(server.add_tool).parameters
+    for tool, wrapper, description, _src in load_tools():
+        kwargs = {"name": tool, "description": description}
+        if "structured_output" in add_params:
+            kwargs["structured_output"] = False
+        server.add_tool(wrapper, **kwargs)
+    return server
+
+
+def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--list" in argv:
+        tools = load_tools()
+        for tool, _w, description, _s in tools:
+            first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+            print(f"{tool:36} {first}")
+        print(f"\nВсего инструментов: {len(tools)}")
+        return
+    build_server().run("stdio")
+
+
+if __name__ == "__main__":
+    main()
