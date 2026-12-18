@@ -30,7 +30,7 @@ CHECKS = {
     "adilet": ("parse_adilet_number", {"value": "Z2600000320"}),
     "legalacts": ("search_drafts", {"query": "цифровизация"}),
     "budget": ("search_budget", {"query": "здравоохранение"}),
-    "dialog": ("search_dialog", {"query": "дорога"}),
+    "dialog": ("search_dialog", {"search_type": "conference"}),
     "invest": ("list_press_releases", {}),
     "taldau": ("search_indicator", {"keyword": "инвестиции в основной капитал"}),
     "stat": ("search_site", {"query": "инфляция"}),
@@ -40,11 +40,11 @@ CHECKS = {
     "krisha": ("price_per_m2_trend", {"city": "астана"}),
     "nic": ("rdap_kz", {"domain": "egov.kz"}),
     "ps": ("whois_ps", {"domain": "egov.kz"}),
-    "hoster": ("whois_hoster", {"domain": "egov.kz"}),
     "whoiskz": ("whois_whoiskz", {"domain": "egov.kz"}),
 }
 # Нужен ключ или только браузер: не проверяются автоматически.
-SKIPPED = {"kgd": "нужен KGD_PORTAL_TOKEN", "elicense": "только через браузер (капча)"}
+SKIPPED = {"kgd": "нужен KGD_PORTAL_TOKEN", "elicense": "только через браузер (капча)",
+           "hoster": "только через браузер (автоматический доступ запрещен)"}
 
 
 def main(only: list[str]) -> int:

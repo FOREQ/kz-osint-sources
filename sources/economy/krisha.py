@@ -158,23 +158,35 @@ def price_analysis(advert_id: int) -> dict:
       "Похожие квартиры в Есильском р-не" 767 340; "Похожие квартиры в Астане";
       "На 0.4% дороже, чем в других похожих предложениях в этом районе".
     Возвращает пары подпись -> число и итоговую фразу.
+    Разметка (проверено в браузере 18.12.2026): подпись и число в разных элементах,
+    подпись "Цена м<sup>2</sup> в похожих квартирах" в div.title или small, число в
+    span.green-price, span.blue-price, span.white-blue-price, вывод в span.red-price
+    и div.text. Поэтому разбор идет по сплошному тексту фрагмента до блока
+    "Средняя цена за кв. м.".
     """
     frag = _get("/analytics/aPriceAnalysis", params={"id": advert_id}, ajax=True).text
     p = _TextLines()
     p.feed(frag)
-    lines = [ln for ln in p.lines if ln not in {"2", "!"}]
-    lines = [re.sub(r"\bм\s*2\b", "м2", ln) for ln in lines]
+    text = " ".join(p.lines)
+    text = re.sub(r"\bм\s+2\b", "м2", text)
+    text = re.sub(r"\s+", " ", text.replace("\u00a0", " "))
+    text = re.split(r"Средняя цена", text, maxsplit=1)[0]
+    text = re.sub(r"\s+,", ",", text)
     pairs: dict[str, int | None] = {}
-    verdict = None
-    for i, ln in enumerate(lines):
-        if re.search(r"(дороже|дешевле|соответствует)", ln, re.I):
-            verdict = ln
-        if re.search(r"(Цена|Похожие)", ln) and not re.search(r"\d", ln):
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            pairs[ln] = _to_int(nxt) if re.fullmatch(r"[\d\s\u00a0]+₸?", nxt) else None
-    if not pairs:
-        raise LayoutChanged("aPriceAnalysis: не нашли строк 'Цена ...'")
-    return {"advert_id": advert_id, "values": pairs, "verdict": verdict}
+    for m in re.finditer(r"((?:Цена м2|Похожие квартиры)[^\d₸]*?)\s*(?:(\d[\d ]*\d|\d)\s*₸|(?=Цена м2|Похожие квартиры|На \d|$))", text):
+        label = m.group(1).strip()
+        label = re.split(r"\s+На\s+\d", label)[0].strip()
+        pairs[label] = _to_int(m.group(2)) if m.group(2) else None
+    vm = re.search(r"(На\s+[\d.,]+\s*%\s*(?:дороже|дешевле).*?|[^.]*соответству[^.]*)$", text, re.I)
+    verdict = " ".join(vm.group(1).split()) if vm else None
+    diff = None
+    dm = re.search(r"На\s+([\d.,]+)\s*%\s*(дороже|дешевле)", text)
+    if dm:
+        diff = float(dm.group(1).replace(",", "."))
+        diff = diff if dm.group(2) == "дороже" else -diff
+    if not any(v is not None for v in pairs.values()):
+        raise LayoutChanged("aPriceAnalysis: не нашли чисел у строк 'Цена ...' и 'Похожие ...'")
+    return {"advert_id": advert_id, "values": pairs, "diff_percent": diff, "verdict": verdict}
 
 
 # ---------- Поиск объявлений (только браузер) ----------

@@ -14,6 +14,12 @@
   right_type_id, tsn_ru (целевое назначение), squ, shape_area, cost,
   district_id, buildings, ...}}]};
 - WFS GeoServer (/geoserver/egkn/wfs, /geoserver/ows) закрыт, 403.
+Повторная проверка 18.12.2026 в браузере: поиск и точка отдают данные только
+в сессии страницы (страница при загрузке делает POST /egkn/rest/cabinet/login
+и PUT /egkn/rest/map/district). Без cookie сессии те же запросы отвечают 200 и
+пустым объектом {}. Поэтому поиск, участок по номеру и участки в точке работают
+только через браузер: при пустом ответе функции поднимают BrowserRequired с
+адресом карты. Справочник районов (list_districts) работает без сессии.
 В ответе есть поля cuser и uuser (кто из сотрудников вносил запись),
 модуль их убирает.
 Запросы описаны по наблюдению в браузере.
@@ -24,6 +30,7 @@ import requests
 
 BASE = "https://map.gov4c.kz/egkn/rest/map"
 HEADERS = {"User-Agent": "Mozilla/5.0 (kz-osint-sources)", "Accept": "application/json"}
+MAP_URL = "https://map.gov4c.kz/egkn/"
 TIMEOUT = 30
 
 # Проекция карты (из кода сайта)
@@ -33,6 +40,19 @@ EGKN_PROJ = ("+proj=tmerc +lat_0=0 +lon_0=69 +k=1 +x_0=12500000 +y_0=0 "
 DROP_FIELDS = {"cuser", "uuser"}
 
 _transformer = None
+
+
+class BrowserRequired(RuntimeError):
+    """Данные отдаются только в сессии страницы карты. Нужен браузер, обходить не надо."""
+
+
+def _need_browser(what: str) -> BrowserRequired:
+    return BrowserRequired(
+        f"бэкенд ЕГКН не отдал данные на {what} (пустой ответ). Без сессии страницы карты он всегда "
+        f"отвечает пусто, поэтому пустой ответ не значит, что участка нет. Откройте {MAP_URL} "
+        "в браузере и найдите участок там (кадастровый номер без дефисов, РКА или адрес). "
+        "Если и в браузере участка нет, только тогда отвечайте, что его нет."
+    )
 
 
 def _to_egkn(lat: float, lon: float) -> tuple[float, float]:
@@ -65,6 +85,8 @@ def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False) 
                      headers=HEADERS, timeout=TIMEOUT)
     r.raise_for_status()
     data = r.json()
+    if not data or not any(data.get(k) for k in ("lands", "part", "req", "free")):
+        raise _need_browser(f"поиск \"{text}\"")
     for key in ("lands", "part", "req", "free"):
         if isinstance(data.get(key), list):
             data[key] = [_clean(f, geometry) if isinstance(f, dict) else f
@@ -72,7 +94,7 @@ def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False) 
     return data
 
 
-def get_parcel(cadastral_number: str, geometry: bool = False) -> dict | None:
+def get_parcel(cadastral_number: str, geometry: bool = False) -> dict:
     """Участок по кадастровому номеру (только цифры, без дефисов).
     Пример: get_parcel("21320072619") -> г. Астана, р-н Есиль, ул. Достық, зд. 11."""
     num = "".join(ch for ch in cadastral_number if ch.isdigit())
@@ -80,7 +102,9 @@ def get_parcel(cadastral_number: str, geometry: bool = False) -> dict | None:
     for f in lands:
         if str(f["properties"].get("kad_nomer")) == num:
             return f
-    return lands[0] if lands else None
+    if not lands:
+        raise _need_browser(f"кадастровый номер {num}")
+    return lands[0]
 
 
 def parcels_at(lat: float, lon: float, geometry: bool = False) -> list[dict]:
@@ -99,7 +123,10 @@ def parcels_at_xy(x: float, y: float, geometry: bool = False) -> list[dict]:
                      headers=HEADERS, timeout=TIMEOUT)
     r.raise_for_status()
     data = r.json()
-    return [_clean(f, geometry) for f in data.get("lands") or []]
+    lands = (data or {}).get("lands") or []
+    if not lands:
+        raise _need_browser(f"точку {round(x, 2)}, {round(y, 2)}")
+    return [_clean(f, geometry) for f in lands]
 
 
 def list_districts(lang: str = "ru") -> list[dict]:

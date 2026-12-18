@@ -22,7 +22,7 @@
 |---|---|---|
 | `price_per_m2_trend(city)` | `GET https://krisha.kz/analytics/` | средняя цена м2 продажи по неделям, 19 городов. Астана на неделю 16.12.2026: 618 186 тенге |
 | `listing_views(ids)` | `GET /ms/views/krisha/live/<id1,id2>/` | `{"status":"ok","data":{"<id>":{"nb_views":..,"nb_phone_views":..}}}` |
-| `price_analysis(advert_id)` | `GET /analytics/aPriceAnalysis?id=<id>` | HTML-фрагмент: цена в объявлении, у похожих, по району и вывод "На 0.4% дороже ..." |
+| `price_analysis(advert_id)` | `GET /analytics/aPriceAnalysis?id=<id>` | HTML-фрагмент, подписи и числа в разных элементах (`span.green-price`, `blue-price`, `white-blue-price`). Для объявления 1010016385 18.12.2026: похожие 810 000, это объявление 806 810, Есильский р-н 767 340, `diff_percent` 0.4, вывод "На 0.4% дороже ..." |
 | `search_url(city, rooms, price_from, ...)` | собирает ссылку поиска | например `/prodazha/kvartiry/astana/?das[live.rooms]=2&page=2` |
 | `parse_search_html(html)` | разбор HTML страницы поиска, открытой в браузере | всего найдено, страница, число страниц, карточки (цена, комнаты, площадь, этаж, адрес, дата поднятия, просмотры) |
 | `search_listings(...)` | без браузера не работает | бросает `BrowserRequired` со ссылкой, которую надо открыть в браузере |
@@ -40,7 +40,7 @@
 
 | Функция | Запрос |
 |---|---|
-| `key_rates()` | `GET https://nationalbank.kz/ru`, блок `stats__item`: цель по инфляции 5%, годовая инфляция 9.2%, базовая ставка 15.75%, TONIA 15.10% |
+| `key_rates()` | `GET https://nationalbank.kz/ru`, пары `stats__number` и `stats__label` (блоки бывают `<a>` и `<div>`). 18.12.2026: цель по инфляции 5%, годовая инфляция 9.2%, базовая ставка 15.75%, TONIA 15.06% |
 | `base_rate_history(year_from, year_to)` | `GET /ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/<id года>`, таблица в HTML. 2026: 18,00 с 26.01, затем 17,00 (08.06), 16,75, 16,25, 15,75 (27.10 и 07.12) |
 | `current_base_rate()` | последнее состоявшееся решение из истории |
 | `exchange_rates(date)` | `GET /rss/get_rates.cfm?fdate=18.12.2026`, XML, 48 валют. USD 464.16 (минус 3.36) |

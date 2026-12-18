@@ -107,18 +107,23 @@ class _Tables(HTMLParser):
 
 def key_rates() -> dict:
     """Текущие значения с главной: цель по инфляции, годовая инфляция, базовая ставка, TONIA.
-    Разметка: <a class="stats__item"> 15.75% <p class="stats__label">Базовая ставка</p></a>."""
+
+    Разметка (проверено в браузере 18.12.2026): блоки stats__item бывают и <a>, и <div>,
+    внутри <p class="stats__number">15.75%</p> <p class="stats__label">Базовая ставка</p>.
+    Поэтому разбираем пары number и label, а не блок целиком.
+    Контрольные значения 18.12.2026: цель 5, годовая инфляция 9.2, базовая ставка 15.75, TONIA 15.06.
+    """
     html = _get("/ru").text
     out = {}
-    for m in re.finditer(r'class="stats__item"[^>]*>(.*?)</a>', html, re.S):
-        block = re.sub(r"<[^>]+>", " ", m.group(1))
-        mv = re.search(r"([\d.,]+)\s*%", block)
-        label = re.sub(r"[\d.,]+\s*%", "", block)
-        label = " ".join(label.split())
-        if mv and label:
-            out[label] = float(mv.group(1).replace(",", "."))
+    pairs = re.findall(
+        r'class="stats__number"[^>]*>\s*([\d.,]+)\s*%?\s*</p>\s*<p[^>]*class="stats__label"[^>]*>(.*?)</p>',
+        html, re.S)
+    for num, label in pairs:
+        label = " ".join(re.sub(r"<[^>]+>", " ", label).split())
+        if label and label not in out:
+            out[label] = float(num.replace(",", "."))
     if "Базовая ставка" not in out:
-        raise LayoutChanged("главная nationalbank.kz: нет блока stats__item 'Базовая ставка'")
+        raise LayoutChanged("главная nationalbank.kz: нет пары stats__number и stats__label 'Базовая ставка'")
     return out
 
 

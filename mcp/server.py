@@ -33,6 +33,15 @@ from pathlib import Path
 import anyio
 import anyio.to_thread
 
+# На Windows и macOS часть .kz сайтов отдает цепочку сертификатов, которой нет в certifi.
+# truststore подключает системное хранилище сертификатов; без пакета просто идем дальше.
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except Exception:  # noqa: BLE001
+    pass
+
 try:  # SDK 2.x
     from mcp.server.mcpserver import MCPServer as _Server
     from mcp.server.mcpserver.exceptions import ToolError as _ToolError
@@ -81,7 +90,9 @@ SOURCES: list[Source] = [
            "Только через браузер: форма закрыта капчей. Инструмент возвращает адрес и шаги."),
     # Земля
     Source("land", "egkn_gov4c", "egkn", "https://map.gov4c.kz/egkn", "Публичная кадастровая карта ЕГКН",
-           ("search", "get_parcel", "parcels_at", "parcels_at_xy", "list_districts", "wms_map_url")),
+           ("search", "get_parcel", "parcels_at", "parcels_at_xy", "list_districts", "wms_map_url"),
+           "Поиск, участок по номеру и участки в точке работают только в сессии страницы карты: "
+           "без нее инструмент отвечает, что нужен браузер. Справочник районов работает всегда."),
     Source("land", "aisgzk", "aisgzk", "https://aisgzk.kz/aisgzk/ru/content/maps", "Кадастровая карта АИС ГЗК",
            ("service_layers", "layer_for_district", "get_parcel"),
            "Поиск участка на сайте может отвечать 404, тогда используйте egkn_get_parcel."),
@@ -129,7 +140,8 @@ SOURCES: list[Source] = [
            ("whois_kz", "rdap_kz", "whois_port43", "new_domains")),
     Source("whois", "ps_kz", "ps", "https://www.ps.kz/ru/domains/whois", "PS.kz WHOIS", ("whois_ps",),
            hidden=("query",)),
-    Source("whois", "hoster_kz", "hoster", "https://hoster.kz/whois/", "Hoster.kz WHOIS", ("whois_hoster",)),
+    Source("whois", "hoster_kz", "hoster", "https://hoster.kz/whois/", "Hoster.kz WHOIS", ("whois_hoster",),
+           "Только через браузер: сайт запрещает автоматический доступ. Используйте nic, ps или whoiskz."),
     Source("whois", "whois_kz", "whoiskz", "https://whois.kz", "WhoisKZ", ("whois_whoiskz",)),
 ]
 
@@ -158,6 +170,25 @@ class ToolFailure(_ToolError):
     """Понятное сообщение об ошибке вместо трейсбека: клиент получает текст с isError=true."""
 
 
+BROWSER_CHECK = (
+    "Сначала проверь, есть ли у тебя инструмент управления браузером (browser use): MCP-сервер "
+    "браузера вроде Playwright MCP или Chrome DevTools MCP, расширение браузера или встроенный "
+    "браузер клиента. Если такого инструмента нет, ничего не обходи и не подбирай запросы вслепую: "
+    "попроси пользователя подключить браузер и коротко скажи как (пример настройки в README, "
+    "раздел \"Подключение браузера\"), а пока верни ему адрес страницы для ручного просмотра."
+)
+
+# Инструменты для сайтов "только через браузер": к их ответу добавляется BROWSER_CHECK.
+EMPTY_RESULT = (
+    "Пустой результат. Это может значить, что ничего не найдено, а может, что сайт не отдал данные. "
+    "Прежде чем отвечать пользователю, проверь тот же запрос на сайте в браузере. "
+    "Не подставляй вместо ответа контрольные примеры из README: они только для проверки модулей. "
+    "Если браузера нет и проверить нельзя, прямо скажи пользователю, что данных нет."
+)
+
+BROWSER_ONLY_TOOLS = {"elicense_find_licenses", "krisha_search_url", "hoster_whois"}
+
+
 def _rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
@@ -167,6 +198,7 @@ def _repair_steps(src: Source, func: str) -> str:
     readme_path = SOURCES_DIR / src.folder / "README.md"
     return (
         "Как починить (подробно в AGENTS.md в корне репозитория):\n"
+        f"0. {BROWSER_CHECK}\n"
         f"1. Открой {src.site} в браузере и выполни тот же поиск вручную, что делает функция {func} "
         f"(запрос и параметры описаны в начале модуля и в README).\n"
         "2. Если сайт показал капчу или просит вход, не обходи их: отметь функцию как \"только через браузер\" "
@@ -202,14 +234,17 @@ def explain_error(exc: BaseException, src: Source, tool: str, func: str) -> str:
     repair = _repair_steps(src, func)
 
     if name == "BrowserRequired":
-        return (head + f"Что случилось: сайт требует проверку браузера ({text}).\n"
-                "Это ожидаемое ограничение, а не поломка. Открой адрес в браузере и прочитай страницу там. "
-                "Для поиска Krisha: сохрани HTML страницы и передай его в krisha_parse_search_html. "
-                "Капчу не обходи.")
+        return (head + f"Что случилось: данные доступны только через браузер: {text}\n"
+                "Это ожидаемое ограничение, а не поломка. Открой адрес в браузере и найди данные там. "
+                "Не подставляй вместо ответа контрольные примеры из README: они только для проверки модулей. "
+                + ("Для поиска Krisha: сохрани HTML страницы и передай его в krisha_parse_search_html. "
+                   if src.prefix == "krisha" else "")
+                + "Капчу и вход не обходи.\n" + BROWSER_CHECK)
     if "DATA_EGOV_API_KEY" in text or "KGD_PORTAL_TOKEN" in text:
         return (head + f"Что случилось: не задан ключ доступа. {text}\n"
                 "Это настройка, а не поломка: задай переменную окружения в конфигурации MCP-клиента "
-                "и перезапусти сервер (см. раздел \"Ключи\" в README).")
+                "и перезапусти сервер (см. раздел \"Ключи\" в README). Без ключа данные смотрят только "
+                "вручную на сайте. " + BROWSER_CHECK)
     if isinstance(exc, TimeoutError) or isinstance(exc, requests.exceptions.Timeout):
         return (head + f"Что случилось: сайт не ответил вовремя ({text}).\n"
                 "Повтори вызов позже. Некоторые сайты отвечают только из Казахстана или медленно "
@@ -314,7 +349,12 @@ def make_tool(src: Source, func_name: str, fn):
             raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
         except Exception as exc:  # noqa: BLE001
             raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
-        return _to_text(result)
+        text = _to_text(result)
+        if result is None or result == {} or result == [] or result == "":
+            text += "\n\n" + EMPTY_RESULT
+        if tool in BROWSER_ONLY_TOOLS:
+            text += "\n\nЭтот сайт работает только через браузер. " + BROWSER_CHECK
+        return text
 
     wrapper.__name__ = tool
     wrapper.__qualname__ = tool
@@ -353,6 +393,10 @@ INSTRUCTIONS = (
     "экономика и жилье, домены. Имена инструментов: <источник>_<функция>. "
     "Если инструмент вернул сообщение \"не сработал\", следуй шагам в сообщении: открой сайт "
     "в браузере, найди новый запрос, обнови модуль в sources/ и сверь с контрольными значениями в README. "
+    "Перед любой работой через браузер проверь, есть ли у тебя инструмент управления браузером; "
+    "если нет, попроси пользователя его подключить. "
+    "Пустой ответ инструмента не значит \"ничего нет\": проверь на сайте в браузере. "
+    "Контрольные примеры из README только для проверки модулей, никогда не выдавай их как ответ. "
     "Капчу и вход не обходи. Данные о людях (ИИН, телефоны, адреса) не собирай."
 )
 
