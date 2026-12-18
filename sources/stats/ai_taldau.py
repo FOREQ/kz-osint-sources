@@ -209,55 +209,89 @@ def ask(
 
 
 def create_report(
-    session_id: str,
-    message_id: str,
-    user_id: str,
+    session_id: str = "",
+    message_id: str = "",
+    user_id: str = "",
     language: str = "ru",
     wait: bool = True,
     poll_timeout: int = 60,
+    status_url: str | None = None,
     timeout: int = TIMEOUT,
 ) -> dict:
     """Сформировать отчет AI TALDAU (PDF, DOCX, PPTX, XLSX) по ответу из ask().
 
     POST /api/reports -> status_url -> опрос GET <status_url> до status="done".
     session_id, message_id и user_id берите из результата ask().
-    Возвращает {job_id, status, status_url, summary, files: [{format, filename, title, download_url}], error}.
+    Если прошлый вызов вернул timed_out=True и status="running"/"queued", передайте
+    полученный status_url повторно, чтобы дождаться той же задачи без запуска новой.
+    Возвращает {job_id, status, status_url, summary, files, error, timed_out, note}.
     """
     lang = language if language in ("ru", "kk", "en") else "ru"
-    r = requests.post(
-        f"{BASE}/api/reports",
-        json={
-            "session_id": session_id,
-            "message_id": message_id,
-            "user_id": user_id,
-            "language": lang,
-        },
-        headers={**HEADERS, "Content-Type": "application/json"},
-        timeout=timeout,
-    )
-    r.raise_for_status()
-    data = r.json()
-    if not isinstance(data, dict) or "status" not in data:
-        raise LayoutChanged("AI TALDAU /api/reports: неожиданный формат ответа")
+    if status_url:
+        full_status_url = _abs_url(status_url) or ""
+        if not full_status_url.startswith(f"{BASE}/api/dashboards/"):
+            raise ValueError(f"Ожидается ссылка {BASE}/api/dashboards/...")
+        pr = requests.get(full_status_url, headers=HEADERS, timeout=timeout)
+        pr.raise_for_status()
+        data = pr.json()
+        if not isinstance(data, dict) or "status" not in data:
+            raise LayoutChanged("AI TALDAU status_url: неожиданный формат ответа")
+        resolved_status_url = full_status_url
+    else:
+        if not (session_id and message_id and user_id):
+            raise ValueError("Нужны session_id, message_id и user_id из ask() или готовый status_url")
+        r = requests.post(
+            f"{BASE}/api/reports",
+            json={
+                "session_id": session_id,
+                "message_id": message_id,
+                "user_id": user_id,
+                "language": lang,
+            },
+            headers={**HEADERS, "Content-Type": "application/json"},
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        data = r.json()
+        if not isinstance(data, dict) or "status" not in data:
+            raise LayoutChanged("AI TALDAU /api/reports: неожиданный формат ответа")
+        resolved_status_url = _abs_url(data.get("status_url"))
 
-    status_url = _abs_url(data.get("status_url"))
-    if wait and status_url and data.get("status") in ("queued", "running"):
+    if wait and resolved_status_url and data.get("status") in ("queued", "running"):
         deadline = time.monotonic() + max(poll_timeout, 1)
         while time.monotonic() < deadline:
             time.sleep(2)
-            pr = requests.get(status_url, headers=HEADERS, timeout=timeout)
+            pr = requests.get(resolved_status_url, headers=HEADERS, timeout=timeout)
             pr.raise_for_status()
             data = pr.json()
             if data.get("status") not in ("queued", "running"):
                 break
 
+    status = data.get("status")
+    still_pending = status in ("queued", "running")
+    timed_out = bool(wait and still_pending)
+    note = None
+    if timed_out:
+        note = (
+            f"Отчет не успел собраться за {poll_timeout} с (текущий статус: {status}). "
+            "Подождите 10..20 секунд и вызовите ai_taldau_create_report повторно "
+            "с этим status_url, чтобы получить готовые файлы."
+        )
+    elif still_pending:
+        note = (
+            f"Отчет поставлен в очередь (статус: {status}, wait=False). "
+            "Вызовите ai_taldau_create_report с этим status_url, чтобы дождаться готовых файлов."
+        )
+
     return {
         "job_id": data.get("job_id"),
-        "status": data.get("status"),
-        "status_url": status_url,
+        "status": status,
+        "status_url": resolved_status_url,
         "summary": data.get("summary"),
         "files": _normalize_files(data.get("files")),
         "error": data.get("error"),
+        "timed_out": timed_out,
+        "note": note,
     }
 
 

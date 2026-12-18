@@ -86,7 +86,7 @@
 | Функция | Запрос |
 |---|---|
 | `ask(query, language="ru", session_id=None, user_id=None, clarification_answer=None)` | `POST /api/chat` с `Accept: text/event-stream` и телом `{"query", "session_id", "user_id", "language", "clarification_answer"}` |
-| `create_report(session_id, message_id, user_id, language="ru", wait=True)` | `POST /api/reports` -> опрос `GET <status_url>` до `status="done"` |
+| `create_report(session_id="", message_id="", user_id="", language="ru", wait=True, status_url=None)` | `POST /api/reports` -> опрос `GET <status_url>` до `status="done"` (при повторном опросе можно передать `status_url`) |
 | `download_report(download_url, folder, filename=None)` | `GET <download_url>` (`/api/files/...`) с сохранением файла в папку `folder` |
 
 - Ответ `/api/chat` приходит потоком SSE (`Content-Type: text/plain; charset=utf-8`), строки `data: <JSON>`. Основные типы событий: `metadata`, `progress`, `text`, `table`, `dashboard_data`, `catalog`, `clarification`, `chart`, `export`, `dashboard`, `complete`, `error`, `end`.
