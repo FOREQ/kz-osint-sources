@@ -23,7 +23,7 @@ CHECKS = {
     "kase": ("find_issuer", {"query": "KZTK"}),
     "dfo": ("find_company", {"bin_or_name": "941240000193"}),
     "data_egov": ("find_datasets", {"text": "юридических лиц"}),
-    "egkn": ("list_districts", {}),
+    "egkn": ("get_parcel", {"cadastral_number": "21320072619"}),
     "aisgzk": ("service_layers", {}),
     "zakup": ("search_announcements", {"query": "ремонт", "limit": 2}),
     "zan": ("search_npa", {"query": "искусственный интеллект", "limit": 3}),
