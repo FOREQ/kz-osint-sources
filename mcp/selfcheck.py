@@ -33,6 +33,7 @@ CHECKS = {
     "dialog": ("search_dialog", {"search_type": "conference"}),
     "invest": ("list_press_releases", {}),
     "taldau": ("search_indicator", {"keyword": "инвестиции в основной капитал"}),
+    "ai_taldau": ("ask", {"query": "Численность населения Казахстана на начало 2025 года"}),
     "stat": ("search_site", {"query": "инфляция"}),
     "qamqor": ("get_meta", {}),
     "nbk": ("key_rates", {}),

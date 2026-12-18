@@ -124,6 +124,10 @@ SOURCES: list[Source] = [
     Source("stats", "new_taldau", "new_taldau", "https://new-taldau.stat.gov.kz", "Новый Талдау, таблицы и выгрузка XLSX",
            ("search_indicator", "get_indicator", "get_table", "export_xlsx"),
            "Другой бэкенд, чем у taldau. Таблица по регионам за доступные годы, выгрузка XLSX в указанную папку."),
+    Source("stats", "ai_taldau", "ai_taldau", "https://ai-taldau.stat.gov.kz", "AI TALDAU, диалоговый помощник БНС",
+           ("ask", "create_report", "download_report"),
+           "Отвечает на вопросы по статистике РК на естественном языке (ru, kk, en), отдает таблицу, "
+           "данные дашборда и формирует отчеты PDF, DOCX, PPTX и XLSX. Ответ идет 15..30 секунд."),
     Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск по сайту",
            ("search_site",)),
     Source("stats", "qamqor", "qamqor", "https://qamqor.gov.kz/crimestat/ru/indicators", "Правовая статистика",
