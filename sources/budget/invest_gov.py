@@ -123,5 +123,5 @@ def get_invest_project(project_id: str | int, lang: str = "ru") -> dict:
 TOOLS = [search_site, list_press_releases, list_invest_projects, get_invest_project]
 
 if __name__ == "__main__":
-    for it in search_site("центр обработки данных"):
+    for it in search_site("программное обеспечение"):
         print(it["changed"], it["title"], it["url"])

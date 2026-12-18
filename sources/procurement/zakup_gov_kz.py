@@ -78,7 +78,7 @@ def search_lots(query: str, systems: Iterable[int] = ALL_SYSTEMS, limit: int = 1
       {"status_id__in": [..], "purchase_method_id__in": [..],
        "total_price__gte": 1000000, "offer_end_date__gte": "2026-12-01",
        "delivery_region_id__in": [..], "year_id__in": [..]}
-    Проверка 18.12: q="центр обработки данных" дал count=30."""
+    Контрольный запрос: q="программное обеспечение", число лотов сверить при первом запуске."""
     f = dict(filters or {})
     if systems:
         f["system_id__in"] = list(systems)
@@ -97,7 +97,7 @@ def search_announcements(query: str | None = None, limit: int = 10, offset: int 
                          ordering: str | None = None, filters: dict | None = None) -> dict:
     """Поиск объявлений. GET /api/core/api/public/announcements/?limit=&offset=&q=
     Без q отдает все объявления (на 18.12 около 14,4 млн).
-    Проверка: q="центр обработки данных" дал count=279."""
+    Контрольный запрос: q="программное обеспечение", число объявлений сверить при первом запуске."""
     return _page("announcements", query, limit, offset, ordering, filters)
 
 
@@ -149,6 +149,6 @@ def dict_values(name: str) -> list | dict:
 
 if __name__ == "__main__":
     import json
-    res = search_lots("центр обработки данных", limit=3)
+    res = search_lots("программное обеспечение", limit=3)
     print(res.get("count"))
     print(json.dumps(res.get("results", [])[:1], ensure_ascii=False, indent=2))

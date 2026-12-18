@@ -99,5 +99,5 @@ def get_dialog_page(url: str, max_chars: int = 8000) -> str:
 TOOLS = [search_dialog, get_dialog_page]
 
 if __name__ == "__main__":
-    for it in search_dialog("центр обработки данных"):
+    for it in search_dialog("программное обеспечение"):
         print(it.get("date"), it.get("category"), it.get("blog"), it["url"])

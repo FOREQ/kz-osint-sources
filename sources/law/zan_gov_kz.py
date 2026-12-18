@@ -182,7 +182,7 @@ def get_npa_full_text(zan_id: str | int, language: str = "rus", max_pages: int =
 TOOLS = [search_npa, get_npa, get_npa_full_text]
 
 if __name__ == "__main__":
-    res = search_npa("центр обработки данных", limit=5)
+    res = search_npa("программное обеспечение", limit=5)
     print(res["found"])
     for it in res["items"]:
         print(it["zan_id"], it["status_text"], it["requisites"], "|", it["title"])

@@ -36,7 +36,7 @@ GET https://budget.egov.kz/application/search?querytext=искусственны
 
 Запрос:
 ```
-GET https://dialog.egov.kz/search?searchText=центр обработки данных&searchType=blogs&orderBy=dateDesc&page=1
+GET https://dialog.egov.kz/search?searchText=программное обеспечение&searchType=blogs&orderBy=dateDesc&page=1
 ```
 - `searchType`: blogs, conference, surveys;
 - `orderBy`: dateDesc, dateAsc, viewDesc, viewAsc, questCountDesc, voteCountDesc;
@@ -62,13 +62,13 @@ GET https://dialog.egov.kz/search?searchText=центр обработки да�
 
 Запросы:
 ```
-GET https://invest.gov.kz/ru/search/?q=центр обработки данных&how=r
+GET https://invest.gov.kz/ru/search/?q=программное обеспечение&how=r
 GET https://invest.gov.kz/ru/media-center/press-releases/?PAGEN_1=2
 GET https://invest.gov.kz/ru/doing-business-here/invest-projects/?region=7156&sector=&PAGEN_1=1
 GET https://invest.gov.kz/ru/doing-business-here/invest-projects/41445/
 ```
 Коды регионов и отраслей в `REGIONS` и `SECTORS`. Поиск по сайту слабый:
-по «центр обработки данных» нашлось 3 страницы.
+число результатов по «программное обеспечение» сверить при первом запуске.
 
 ## Что надо проверить при первом запуске
 
