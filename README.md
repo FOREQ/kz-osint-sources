@@ -61,6 +61,7 @@
 | Бюро национальной статистики | [stat.gov.kz](https://stat.gov.kz) | Без входа | Ввод объектов, инвестиции, цены по регионам |
 | Талдау, открытый API статистики | [taldau.stat.gov.kz](https://taldau.stat.gov.kz) | Без входа | Ряды показателей по регионам, городам и районам |
 | Новый Талдау | [new-taldau.stat.gov.kz](https://new-taldau.stat.gov.kz) | Без входа | Поиск показателя, таблица по регионам, выгрузка XLSX |
+| AI TALDAU | [ai-taldau.stat.gov.kz](https://ai-taldau.stat.gov.kz) | Без входа | Вопросы по статистике на естественном языке, таблицы и отчеты PDF/DOCX/PPTX/XLSX |
 | Поиск по статорганам Центральной Азии | [cse.google.com](https://cse.google.com/cse?cx=a72e762da6ab1440a) | Без входа | Поиск сразу по сайтам статорганов региона |
 
 ## Экономика и жилье
@@ -90,7 +91,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 99 инструментов по 25 сайтам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 102 инструмента по 26 сайтам.
 
 ```
 kz-osint-sources/
@@ -105,7 +106,7 @@ kz-osint-sources/
     procurement/       zakup.gov.kz
     law/               zan.gov.kz, adilet, legalacts
     budget/            budget.egov.kz, dialog.egov.kz, invest.gov.kz
-    stats/             Талдау, новый Талдау, stat.gov.kz, qamqor
+    stats/             Талдау, новый Талдау, AI TALDAU, stat.gov.kz, qamqor
     economy/           Национальный Банк, ЕНПФ, Krisha
     whois/             KazNIC, PS.kz, Hoster.kz, whois.kz
 ```
@@ -134,6 +135,7 @@ kz-osint-sources/
 | `budget/invest_gov.py` | Kazakh Invest | 4 | `invest_search_site`, `invest_list_press_releases`, `invest_list_projects`, `invest_get_project` |
 | `stats/taldau.py` | Талдау | 10 | `taldau_search_indicator`, `taldau_get_periods`, `taldau_get_segments`, `taldau_get_attributes`, `taldau_get_index_periods`, `taldau_get_tree`, `taldau_find_region_segment`, `taldau_get_region_values`, `taldau_region_feed`, `taldau_industry_feed` |
 | `stats/new_taldau.py` | Новый Талдау | 4 | `new_taldau_search_indicator`, `new_taldau_get_indicator`, `new_taldau_get_table`, `new_taldau_export_xlsx` |
+| `stats/ai_taldau.py` | AI TALDAU | 3 | `ai_taldau_ask`, `ai_taldau_create_report`, `ai_taldau_download_report` |
 | `stats/stat_gov_kz.py` | Бюро национальной статистики | 1 | `stat_search_site` |
 | `stats/qamqor.py` | Правовая статистика | 6 | `qamqor_organ_name`, `qamqor_find_organ`, `qamqor_get_meta`, `qamqor_get_month`, `qamqor_get_value`, `qamqor_compare_years` |
 | `economy/nationalbank.py` | Национальный Банк | 7 | `nbk_key_rates`, `nbk_base_rate_history`, `nbk_current_base_rate`, `nbk_exchange_rates`, `nbk_exchange_rate_history`, `nbk_bank_loans`, `nbk_mortgage_loans` |
