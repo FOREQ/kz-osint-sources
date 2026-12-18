@@ -59,10 +59,62 @@ def get_issuer(code: str) -> dict:
     return _get(f"/api/companies/issuers/{code}")
 
 
+def _pct(part, whole) -> float | None:
+    if part is None or not whole:
+        return None
+    return round(part / whole * 100, 2)
+
+
 def get_shareholders(code: str) -> dict:
-    """Акционеры и число размещенных и выкупленных акций.
-    Ключи: date0, page, total_pages, holders, common_*_num, pref_*_num."""
-    return _get(f"/api/companies/issuers/{code}/shareholders")
+    """Акционеры и число размещенных, выкупленных и находящихся в обращении акций.
+    GET /api/companies/issuers/<code>/shareholders
+
+    У каждого акционера три доли, в процентах, округлены до 2 знаков:
+      share_of_common_outstanding_pct: от простых акций в обращении (размещенные минус
+          выкупленные). Это число сайт показывает во вкладке "Акционеры" (part_of_common).
+      share_of_common_placed_pct: от размещенных простых акций, считается здесь:
+          common_num / common_paidup_num.
+      share_of_all_placed_pct: от всех размещенных акций, простых и привилегированных
+          (part_of_total на сайте).
+    Если нет числа акций или знаменателя, поле равно null, без догадок.
+    Проверка KZTK на 01.10.2026: Самрук-Казына 9 771 920 простых, доли 91.27, 89.46, 80.52."""
+    data = _get(f"/api/companies/issuers/{code}/shareholders")
+    common_placed = data.get("common_paidup_num")
+    common_out = data.get("common_outstanding_num")
+    pref_placed = data.get("pref_paidup_num")
+    all_placed = (common_placed or 0) + (pref_placed or 0) if common_placed is not None else None
+    holders = []
+    for h in data.get("holders") or []:
+        common = h.get("common_num")
+        site_out = h.get("part_of_common")
+        site_total = h.get("part_of_total")
+        holders.append({
+            "name": h.get("name_ru"),
+            "name_en": h.get("name_en"),
+            "common_num": common,
+            "pref_num": h.get("pref_num"),
+            "total_num": h.get("total"),
+            "share_of_common_outstanding_pct": (round(site_out, 2) if site_out is not None
+                                                else _pct(common, common_out)),
+            "share_of_common_placed_pct": _pct(common, common_placed),
+            "share_of_all_placed_pct": (round(site_total, 2) if site_total is not None
+                                        else _pct(h.get("total"), all_placed)),
+        })
+    return {
+        "date": data.get("date0"),
+        "page": data.get("page"),
+        "total_pages": data.get("total_pages"),
+        "shares": {
+            "common_placed": common_placed,
+            "common_bought_back": data.get("common_buy_back_num"),
+            "common_outstanding": common_out,
+            "pref_placed": pref_placed,
+            "pref_bought_back": data.get("pref_buy_back_num"),
+            "pref_outstanding": data.get("pref_outstanding_num"),
+            "all_placed": all_placed,
+        },
+        "holders": holders,
+    }
 
 
 def get_fin_data(code: str) -> list[dict]:
