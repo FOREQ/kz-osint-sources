@@ -131,7 +131,10 @@ SOURCES: list[Source] = [
     Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск, таблицы и файлы",
            ("search_site", "list_table_names", "list_tables", "download_file", "read_xlsx"),
            "Последний выпуск таблицы берите через list_tables (поиск по сайту свежие файлы находит плохо). "
-           "Числа из xlsx читает read_xlsx, сверяйте месяц в названии выпуска."),
+           "Числа из xlsx читает read_xlsx, сверяйте месяц в названии выпуска. "
+           "Реальная цена: индекс цены делите на индекс потребительских цен того же региона и той же базы "
+           "(жилье name_id=19521, лист 1; ИПЦ name_id=19117, лист 2 по регионам, есть база декабрь 2020). "
+           "Для города берите инфляцию города, а не страны."),
     Source("stats", "qamqor", "qamqor", "https://qamqor.gov.kz/crimestat/ru/indicators", "Правовая статистика",
            ("organ_name", "find_organ", "get_meta", "get_month", "get_value", "compare_years")),
     # Экономика и жилье
