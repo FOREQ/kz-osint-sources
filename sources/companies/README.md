@@ -23,7 +23,7 @@
 | `list_issuers()` | `GET https://kase.kz/api/companies/issuers` (весь список, 364 записи на 18.12.2026) |
 | `find_issuer(query)` | тот же список, фильтр по коду и названию на нашей стороне (так же делает сайт) |
 | `get_issuer(code)` | `GET /api/companies/issuers/KZTK` |
-| `get_shareholders(code)` | `GET /api/companies/issuers/KZTK/shareholders` |
+| `get_shareholders(code, page=1)` | `GET /api/companies/issuers/KZTK/shareholders?page=` (одна страница = одна дата реестра, 1 последняя) |
 | `get_fin_data(code)` | `GET /api/companies/fin-data/KZTK` |
 | `get_profiles(code)` | `GET /api/companies/issuers/KZTK/profiles` |
 | `get_documents(code)` | `GET /api/companies/documents?language=ru&org_code=KZTK` |

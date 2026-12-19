@@ -65,9 +65,12 @@ def _pct(part, whole) -> float | None:
     return round(part / whole * 100, 2)
 
 
-def get_shareholders(code: str) -> dict:
+def get_shareholders(code: str, page: int = 1) -> dict:
     """Акционеры и число размещенных, выкупленных и находящихся в обращении акций.
-    GET /api/companies/issuers/<code>/shareholders
+    GET /api/companies/issuers/<code>/shareholders?page=<page>
+
+    Одна страница = одна дата реестра. page=1 последняя дата, page=2 на квартал раньше и так
+    далее, total_pages = число дат (у KZTK 88, с 01.07.2006). Дата страницы в поле date.
 
     У каждого акционера три доли, в процентах, округлены до 2 знаков:
       share_of_common_outstanding_pct: от простых акций в обращении (размещенные минус
@@ -78,7 +81,7 @@ def get_shareholders(code: str) -> dict:
           (part_of_total на сайте).
     Если нет числа акций или знаменателя, поле равно null, без догадок.
     Проверка KZTK на 01.10.2026: Самрук-Казына 9 771 920 простых, доли 91.27, 89.46, 80.52."""
-    data = _get(f"/api/companies/issuers/{code}/shareholders")
+    data = _get(f"/api/companies/issuers/{code}/shareholders", {"page": page} if page and page != 1 else None)
     common_placed = data.get("common_paidup_num")
     common_out = data.get("common_outstanding_num")
     pref_placed = data.get("pref_paidup_num")

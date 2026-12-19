@@ -27,6 +27,10 @@ DATE_RANGES = {
 HEADERS = {"User-Agent": "Mozilla/5.0 (kz-osint-sources)"}
 
 
+class LayoutChanged(RuntimeError):
+    """Ответ пришел, но его структура не совпадает с описанной. Сайт, скорее всего, поменялся."""
+
+
 def _strip_sphrase(url: str) -> str:
     """Убирает служебный параметр sphrase_id из ссылки результата."""
     parts = urlsplit(url)
@@ -78,6 +82,171 @@ def search_site(query: str, how: str = "r", date_range: str = "all", page: int =
             "location": location.group(1).strip() if location else None,
         })
     return {"total": total, "page": page, "items": items}
+
+
+# Разделы с таблицами: https://stat.gov.kz/ru/industries/<section>/<kind>/
+# Проверено из браузера 19.12.2026 на economy/prices/spreadsheets: строки таблицы
+# .collestions-table .divTableRow, ячейки .divTableCell (название, дата, размер и формат),
+# ссылка на файл вида /api/iblock/element/<id>/file/ru/. Фильтры формы (GET): year, type,
+# period, name (id названия из выпадающего списка). Поиск по сайту (search_site) свежие
+# таблицы находит плохо, поэтому последний выпуск берите отсюда.
+TABLE_KINDS = {"spreadsheets", "publications", "dynamic-tables"}
+_LATIN = str.maketrans({"c": "с", "e": "е", "o": "о", "a": "а", "p": "р", "x": "х"})
+
+
+def _norm(text: str) -> str:
+    """Нижний регистр и латинские буквы-двойники в кириллицу (на сайте бывает «cентябрь»)."""
+    return " ".join(text.lower().translate(_LATIN).split())
+
+
+def _section_url(section: str, kind: str) -> str:
+    if kind not in TABLE_KINDS:
+        raise ValueError(f"kind: одно из {sorted(TABLE_KINDS)}")
+    section = section.strip("/")
+    if not re.fullmatch(r"[a-z0-9_-]+(/[a-z0-9_-]+)*", section):
+        raise ValueError("section: путь раздела, например economy/prices")
+    return f"{BASE}/ru/industries/{section}/{kind}/"
+
+
+def list_table_names(section: str = "economy/prices", kind: str = "spreadsheets",
+                     timeout: int = 30) -> list[dict]:
+    """Названия таблиц раздела и их id для фильтра name в list_tables.
+
+    Запрос: GET https://stat.gov.kz/ru/industries/<section>/<kind>/ (выпадающий список «Наименование»).
+    Пример для economy/prices: 19521 «Индексы цен и цены на рынке жилья в Республике Казахстан».
+    """
+    r = requests.get(_section_url(section, kind), headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    sel = soup.select_one("select[name=name]")
+    if sel is None:
+        raise LayoutChanged(f"{_section_url(section, kind)}: нет списка названий (select name=name)")
+    return [{"name_id": o.get("value"), "title": o.get_text(" ", strip=True)}
+            for o in sel.select("option") if o.get("value")]
+
+
+def list_tables(section: str = "economy/prices", kind: str = "spreadsheets", name_id: str | int | None = None,
+                year: int | None = None, title_contains: str | None = None, timeout: int = 30) -> dict:
+    """Выпуски таблиц раздела stat.gov.kz, новые сверху, со ссылками на файлы.
+
+    section: путь раздела после /ru/industries/, например "economy/prices" (цены, в том числе жилье).
+    kind: "spreadsheets" (электронные таблицы), "publications" или "dynamic-tables".
+    name_id: id названия из list_table_names (жилье: 19521), year: год выпуска.
+    title_contains: фильтр по названию, например "ноябрь 2026" (латинские двойники букв учтены).
+
+    Запрос: GET https://stat.gov.kz/ru/industries/<section>/<kind>/?year=&type=&period=&name=
+    Возвращает {"url", "count", "items": [{"title", "date", "size", "url"}]}. Файл скачивается
+    через download_file, числа из xlsx читает read_xlsx.
+    Проверка 19.12.2026: name_id=19521, year=2026 дает 11 выпусков, первый «Индексы цен и цены на
+    рынке жилья в Республике Казахстан (ноябрь 2026г.)» от 09.12.2026,
+    файл /api/iblock/element/358660/file/ru/.
+    """
+    url = _section_url(section, kind)
+    params = {"year": year or "", "type": "", "period": "", "name": name_id or ""}
+    r = requests.get(url, params=params, headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    table = soup.select_one(".collestions-table")
+    if table is None:
+        raise LayoutChanged(f"{url}: нет таблицы выпусков (.collestions-table)")
+    items = []
+    for row in table.select(".divTableRow"):
+        cells = row.select(".divTableCell")
+        link = row.select_one("a[href]")
+        if not cells or link is None:
+            continue
+        date = re.search(r"\d{2}\.\d{2}\.\d{4}", cells[1].get_text(" ", strip=True)) if len(cells) > 1 else None
+        items.append({
+            "title": re.sub(r"\s*Электронная таблица$", "", " ".join(cells[0].get_text(" ", strip=True).split())),
+            "date": date.group(0) if date else None,
+            "size": " ".join(cells[2].get_text(" ", strip=True).split()) if len(cells) > 2 else None,
+            "url": urljoin(BASE, link.get("href", "")),
+        })
+    if title_contains:
+        needle = _norm(title_contains)
+        items = [i for i in items if needle in _norm(i["title"])]
+    return {"url": url, "count": len(items), "items": items}
+
+
+def _check_file_url(url: str) -> str:
+    full = urljoin(BASE + "/", url)
+    host = urlsplit(full).netloc
+    if host != "stat.gov.kz":
+        raise ValueError("Ожидается ссылка на файл с stat.gov.kz")
+    return full
+
+
+def download_file(url: str, folder: str, filename: str | None = None, timeout: int = 60) -> dict:
+    """Скачать файл с stat.gov.kz (ссылка из list_tables или search_site) в папку folder.
+
+    Возвращает {"path", "bytes", "content_type"}.
+    """
+    import os
+    full = _check_file_url(url)
+    r = requests.get(full, headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    ctype = r.headers.get("Content-Type", "")
+    ext = {"spreadsheetml": ".xlsx", "ms-excel": ".xls", "pdf": ".pdf", "wordprocessingml": ".docx"}
+    if not filename:
+        m = re.search(r"/element/(\d+)/file/(\w+)", full)
+        base = f"stat_{m.group(1)}_{m.group(2)}" if m else os.path.basename(urlsplit(full).path) or "stat_file"
+        suffix = next((v for k, v in ext.items() if k in ctype), "")
+        filename = base if base.lower().endswith(tuple(ext.values())) else base + suffix
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, os.path.basename(filename))
+    with open(path, "wb") as fh:
+        fh.write(r.content)
+    return {"path": os.path.abspath(path), "bytes": len(r.content), "content_type": ctype}
+
+
+def read_xlsx(url_or_path: str, sheet: str | None = None, max_rows: int = 120,
+              contains: str | None = None, timeout: int = 60) -> dict:
+    """Прочитать xlsx БНС как таблицу значений: по ссылке stat.gov.kz или из локального файла.
+
+    sheet: имя листа (по умолчанию все листы), max_rows: предел строк на лист,
+    contains: оставить строки, где есть этот текст (например "Астана"). Строки без чисел (шапка
+              таблицы и сегменты: «Продажа нового жилья», «Перепродажа квартир») остаются, чтобы было
+              видно, к какому разделу относится строка.
+    Возвращает {"source", "sheets": [{"name", "rows": [[...], ...], "truncated"}]}.
+    Пустые строки и столбцы убраны, числа как в файле (без округления).
+    """
+    import io
+    import os
+    from openpyxl import load_workbook
+    if os.path.exists(url_or_path):
+        data = open(url_or_path, "rb").read()
+    else:
+        r = requests.get(_check_file_url(url_or_path), headers=HEADERS, timeout=timeout)
+        r.raise_for_status()
+        data = r.content
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001
+        raise LayoutChanged(f"{url_or_path}: файл не читается как xlsx ({exc})") from None
+    needle = _norm(contains) if contains else None
+    sheets = []
+    for ws in wb.worksheets:
+        if sheet and ws.title != sheet:
+            continue
+        rows, truncated = [], False
+        for raw in ws.iter_rows(values_only=True):
+            vals = list(raw)
+            while vals and vals[-1] in (None, ""):
+                vals.pop()
+            if not any(v not in (None, "") for v in vals):
+                continue
+            filled = [v for v in vals if v not in (None, "")]
+            is_header = all(isinstance(v, str) for v in filled)
+            if needle and not is_header and not any(needle in _norm(str(v)) for v in filled):
+                continue
+            if len(rows) >= max_rows:
+                truncated = True
+                break
+            rows.append([" ".join(v.split()) if isinstance(v, str) else v for v in vals])
+        sheets.append({"name": ws.title, "rows": rows, "truncated": truncated})
+    if not sheets or not any(s["rows"] for s in sheets):
+        raise LayoutChanged(f"{url_or_path}: в файле нет данных" + (f" со строкой «{contains}»" if contains else ""))
+    return {"source": url_or_path, "sheets": sheets}
 
 
 if __name__ == "__main__":

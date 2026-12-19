@@ -128,8 +128,10 @@ SOURCES: list[Source] = [
            ("ask", "create_report", "download_report"),
            "Отвечает на вопросы по статистике РК на естественном языке (ru, kk, en), отдает таблицу, "
            "данные дашборда и формирует отчеты PDF, DOCX, PPTX и XLSX. Ответ идет 15..30 секунд."),
-    Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск по сайту",
-           ("search_site",)),
+    Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск, таблицы и файлы",
+           ("search_site", "list_table_names", "list_tables", "download_file", "read_xlsx"),
+           "Последний выпуск таблицы берите через list_tables (поиск по сайту свежие файлы находит плохо). "
+           "Числа из xlsx читает read_xlsx, сверяйте месяц в названии выпуска."),
     Source("stats", "qamqor", "qamqor", "https://qamqor.gov.kz/crimestat/ru/indicators", "Правовая статистика",
            ("organ_name", "find_organ", "get_meta", "get_month", "get_value", "compare_years")),
     # Экономика и жилье

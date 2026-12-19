@@ -91,7 +91,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 102 инструмента по 26 сайтам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 106 инструментов по 26 сайтам.
 
 ```
 kz-osint-sources/
@@ -136,7 +136,7 @@ kz-osint-sources/
 | `stats/taldau.py` | Талдау | 10 | `taldau_search_indicator`, `taldau_get_periods`, `taldau_get_segments`, `taldau_get_attributes`, `taldau_get_index_periods`, `taldau_get_tree`, `taldau_find_region_segment`, `taldau_get_region_values`, `taldau_region_feed`, `taldau_industry_feed` |
 | `stats/new_taldau.py` | Новый Талдау | 4 | `new_taldau_search_indicator`, `new_taldau_get_indicator`, `new_taldau_get_table`, `new_taldau_export_xlsx` |
 | `stats/ai_taldau.py` | AI TALDAU | 3 | `ai_taldau_ask`, `ai_taldau_create_report`, `ai_taldau_download_report` |
-| `stats/stat_gov_kz.py` | Бюро национальной статистики | 1 | `stat_search_site` |
+| `stats/stat_gov_kz.py` | Бюро национальной статистики | 5 | `stat_search_site`, `stat_list_table_names`, `stat_list_tables`, `stat_download_file`, `stat_read_xlsx` |
 | `stats/qamqor.py` | Правовая статистика | 6 | `qamqor_organ_name`, `qamqor_find_organ`, `qamqor_get_meta`, `qamqor_get_month`, `qamqor_get_value`, `qamqor_compare_years` |
 | `economy/nationalbank.py` | Национальный Банк | 7 | `nbk_key_rates`, `nbk_base_rate_history`, `nbk_current_base_rate`, `nbk_exchange_rates`, `nbk_exchange_rate_history`, `nbk_bank_loans`, `nbk_mortgage_loans` |
 | `economy/enpf.py` | ЕНПФ | 3 | `enpf_withdrawals`, `enpf_housing_withdrawals_by_region`, `enpf_indicator` |
