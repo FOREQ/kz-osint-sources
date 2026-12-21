@@ -91,7 +91,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 106 инструментов по 26 сайтам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 108 инструментов по 26 сайтам.
 
 ```
 kz-osint-sources/
@@ -104,7 +104,7 @@ kz-osint-sources/
     companies/         KASE, депозитарий финотчетности, data.egov.kz, КГД, elicense
     land/              ЕГКН, АИС ГЗК
     procurement/       zakup.gov.kz
-    law/               zan.gov.kz, adilet, legalacts
+    law/               zan.gov.kz, локальный индекс НПА, adilet, legalacts
     budget/            budget.egov.kz, dialog.egov.kz, invest.gov.kz
     stats/             Талдау, новый Талдау, AI TALDAU, stat.gov.kz, qamqor
     economy/           Национальный Банк, ЕНПФ, Krisha
@@ -128,6 +128,7 @@ kz-osint-sources/
 | `land/aisgzk.py` | Кадастровая карта АИС ГЗК | 3 | `aisgzk_service_layers`, `aisgzk_layer_for_district`, `aisgzk_get_parcel` |
 | `procurement/zakup_gov_kz.py` | Единая платформа закупок | 9 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_dict_values` |
 | `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
+| `law/zan_index.py` | Локальный индекс действующих НПА (снимок 21.12.2026) | 2 | `zan_find_npa`, `zan_index_info` |
 | `law/adilet.py` | Әділет | 3 | `adilet_url`, `adilet_parse_number`, `adilet_find_zan_id` |
 | `law/legalacts.py` | Открытые НПА | 2 | `legalacts_search_drafts`, `legalacts_get_draft` |
 | `budget/budget_egov.py` | Открытые бюджеты | 2 | `budget_search`, `budget_get_program` |

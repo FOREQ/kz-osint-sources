@@ -27,6 +27,7 @@ CHECKS = {
     "aisgzk": ("service_layers", {}),
     "zakup": ("search_announcements", {"query": "ремонт", "limit": 2}),
     "zan": ("search_npa", {"query": "искусственный интеллект", "limit": 3}),
+    "zanidx": ("find_npa", {"query": "правил документирования", "limit": 3}),
     "adilet": ("parse_adilet_number", {"value": "Z2600000320"}),
     "legalacts": ("search_drafts", {"query": "цифровизация"}),
     "budget": ("search_budget", {"query": "здравоохранение"}),

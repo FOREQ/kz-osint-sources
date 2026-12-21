@@ -105,6 +105,11 @@ SOURCES: list[Source] = [
     # Право
     Source("law", "zan_gov_kz", "zan", "https://zan.gov.kz", "Эталонный контрольный банк НПА",
            ("search_npa", "get_npa", "get_npa_full_text")),
+    Source("law", "zan_index", "zanidx", "https://zan.gov.kz", "Локальный индекс действующих НПА zan.gov.kz",
+           ("find_npa", "index_info"),
+           "Офлайн-поиск по снимку карточек банка на дату из zan_index_info (сейчас 21.12.2026), без запросов к сайту. "
+           "Изменения, акты об утрате силы и местные акты в индекс не входят. "
+           "Полный текст найденного акта: zan_get_npa_full_text с его id."),
     Source("law", "adilet", "adilet", "https://adilet.zan.kz/rus", "Әділет",
            ("adilet_url", "parse_adilet_number", "find_zan_id")),
     Source("law", "legalacts", "legalacts", "https://legalacts.egov.kz", "Открытые НПА",
@@ -166,6 +171,8 @@ TOOL_NAMES = {
     ("hoster_kz", "whois_hoster"): "hoster_whois",
     ("whois_kz", "whois_whoiskz"): "whoiskz_whois",
     ("enpf", "enpf_withdrawals"): "enpf_withdrawals",
+    ("zan_index", "find_npa"): "zan_find_npa",
+    ("zan_index", "index_info"): "zan_index_info",
     ("adilet", "adilet_url"): "adilet_url",
     ("adilet", "parse_adilet_number"): "adilet_parse_number",
     ("budget_egov", "search_budget"): "budget_search",
