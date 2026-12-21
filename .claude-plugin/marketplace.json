@@ -1,0 +1,13 @@
+{
+  "name": "kz-osint-sources",
+  "owner": {
+    "name": "FOREQ"
+  },
+  "plugins": [
+    {
+      "name": "kz-osint",
+      "source": "./",
+      "description": "Казахстанские открытые источники для проверки фактов (108 инструментов MCP)"
+    }
+  ]
+}

@@ -232,6 +232,15 @@ KGD_PORTAL_TOKEN = ""
 
 Дополнительные настройки сервера через переменные окружения: `KZ_OSINT_TIMEOUT` (предел времени одного вызова, по умолчанию 120 секунд) и `KZ_OSINT_MAX_CHARS` (предел длины ответа, по умолчанию 60 000 символов, длинный ответ обрезается с пометкой).
 
+### Подключение как плагин и маркетплейс
+
+Репозиторий оформлен как маркетплейс плагина `kz-osint` (MCP-сервер + навык `skills/kz-factcheck/SKILL.md`):
+
+- **ChatGPT Desktop / Codex:** `.agents/plugins/marketplace.json`, `plugin.json`, `.codex-plugin/plugin.json`, `mcp.json`. В ChatGPT Desktop выберите **«Добавить маркетплейс»** и укажите `https://github.com/FOREQ/kz-osint-sources`, затем установите плагин `kz-osint`.
+- **Claude Code:** `.claude-plugin/marketplace.json`, `.claude-plugin/plugin.json`, `.mcp.json`.
+
+Для запуска плагина на компьютере должны быть установлены Python 3.10+ (`python3` в PATH) и зависимости из `requirements.txt` (`python3 -m pip install -r requirements.txt`).
+
 ### Подключение браузера
 
 Для сайтов «только через браузер» и для ремонта модулей агенту нужен инструмент управления браузером (browser use). Если его нет, агент не обходит сайт, а просит подключить браузер. Подойдет любой из вариантов:
