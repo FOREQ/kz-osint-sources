@@ -1,0 +1,20 @@
+{
+  "name": "kz-osint-sources",
+  "interface": {
+    "displayName": "KZ OSINT Sources"
+  },
+  "plugins": [
+    {
+      "name": "kz-osint",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Research"
+    }
+  ]
+}
