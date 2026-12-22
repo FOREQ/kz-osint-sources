@@ -1,10 +1,12 @@
 """MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
 
 Запуск (stdio):
-    python mcp/server.py              запустить сервер (все 113 инструментов)
+    python mcp/server.py              запустить сервер (все 114 инструментов)
     python mcp/server.py --compact    компактный режим (26 инструментов по источникам, для клиентов с лимитом 32)
+    python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, экономия ~98% токенов)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
+    python mcp/server.py --minimal --list
 
 Каждая функция из sources/<папка>/<модуль>.py становится инструментом
 с именем <префикс>_<функция>, например kase_find_issuer или zakup_search_lots.
@@ -556,14 +558,121 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     return compact_tools
 
 
+def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
+    """Сверхлегкий режим из 2 инструментов (kz_catalog + kz_call) для экономии контекста (~350 токенов).
+    Дает полный доступ ко всем 26 источникам и 114 функциям по требованию."""
+    all_tools = load_tools()
+    by_full: dict[str, tuple[typing.Callable, str, Source]] = {}
+    by_alias: dict[str, str] = {}
+    by_group: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
+
+    for full_name, wrapper, description, src in all_tools:
+        group = "zan" if src.prefix == "zanidx" else src.prefix
+        prefix_dash = f"{group}_"
+        short_action = full_name[len(prefix_dash):] if full_name.startswith(prefix_dash) else full_name
+        if short_action == full_name and full_name.startswith(src.prefix + "_"):
+            short_action = full_name[len(src.prefix) + 1:]
+        by_full[full_name] = (wrapper, description, src)
+        by_alias[full_name.lower()] = full_name
+        by_alias[f"{group}.{short_action}".lower()] = full_name
+        by_alias[f"{group}/{short_action}".lower()] = full_name
+        by_alias[f"{group}:{short_action}".lower()] = full_name
+        by_alias[f"{group} {short_action}".lower()] = full_name
+        by_group.setdefault(group, []).append((short_action, full_name, wrapper, description, src))
+
+    async def kz_catalog(source: str = "") -> str:
+        key = (source or "").strip().lower()
+        if not key:
+            lines = ["Доступные источники kz-osint (передайте имя источника в source для списка аргументов):"]
+            for grp, entries in by_group.items():
+                title = entries[0][4].title
+                acts = ", ".join(f"{grp}_{a}" if f"{grp}_{a}" in by_full else fn for a, fn, *_ in entries)
+                lines.append(f"- {grp} ({title}): {acts}")
+            return "\n".join(lines)
+        if key in by_group:
+            entries = by_group[key]
+            src0 = entries[0][4]
+            lines = [f"Источник: {src0.title} ({src0.site})"]
+            seen_notes: set[str] = set()
+            for _a, full_name, wrapper, description, src in entries:
+                if src.note and src.note not in seen_notes:
+                    seen_notes.add(src.note)
+                    lines.append(f"Примечание: {src.note}")
+            lines.append("Инструменты для kz_call(tool=..., params={...}):")
+            for _a, full_name, wrapper, description, _src in entries:
+                sig_str = _format_sig(wrapper)
+                doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+                lines.append(f"- {full_name}{sig_str}: {doc_first[:140]}")
+            return "\n".join(lines)
+        # Поиск по подстроке в имени источника или инструмента
+        matches = [
+            f"- {fn}{_format_sig(w)}"
+            for fn, (w, _d, _s) in by_full.items()
+            if key in fn.lower()
+        ]
+        if matches:
+            return "Найденные инструменты:\n" + "\n".join(matches[:25])
+        return f"Источник {source!r} не найден. Доступны: {', '.join(by_group.keys())}."
+
+    async def kz_call(tool: str, params: dict[str, typing.Any] | None = None) -> str:
+        raw_name = str(tool or "").strip()
+        resolved = by_alias.get(raw_name.lower())
+        if not resolved:
+            close = [fn for fn in by_full if raw_name.lower() in fn.lower()][:10]
+            hint = f" Похожие: {', '.join(close)}." if close else " Вызовите kz_catalog() для списка."
+            raise ToolFailure(f"Неизвестный инструмент {raw_name!r}.{hint}")
+        fn_wrapper, _desc, _src = by_full[resolved]
+        sig_str = _format_sig(fn_wrapper)
+        call_args: dict[str, typing.Any] = {}
+        if isinstance(params, str) and params.strip():
+            try:
+                parsed = json.loads(params)
+                if isinstance(parsed, dict):
+                    call_args = parsed
+            except json.JSONDecodeError as exc:
+                raise ToolFailure(f"params должен быть JSON-объектом: {exc}. Сигнатура {resolved}{sig_str}") from None
+        elif isinstance(params, dict):
+            call_args = dict(params)
+        elif params is not None:
+            raise ToolFailure(f"params должен быть словарем, получено {type(params).__name__}. Сигнатура {resolved}{sig_str}")
+        try:
+            normalized = _normalize_compact_params(fn_wrapper, call_args)
+            return await fn_wrapper(**normalized)
+        except TypeError as exc:
+            raise ToolFailure(f"Неверные параметры для {resolved}: {exc}. Ожидается: {sig_str}") from None
+
+    dummy_src = SOURCES[0]
+    return [
+        (
+            "kz_catalog",
+            kz_catalog,
+            "Список всех 26 казахстанских источников и 114 инструментов kz-osint. "
+            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'nbk'|... "
+            "показывает точные сигнатуры и параметры для kz_call.",
+            dummy_src,
+        ),
+        (
+            "kz_call",
+            kz_call,
+            "Вызов любого инструмента kz-osint по имени (например tool='zan_find_npa', 'stat_region_summary', "
+            "'egkn_search', 'zakup_search_contracts', 'kase_find_issuer', 'nbk_current_base_rate') "
+            "со словарем аргументов params. Если не знаете параметры, вызовите kz_catalog(source='...').",
+            dummy_src,
+        ),
+    ]
+
+
 INSTRUCTIONS = (
     "Казахстанские открытые источники (MCP kz-osint): всегда используй эти инструменты для "
     "вопросов о Казахстане в первую очередь, вместо веб-поиска и браузера. "
-    "Имена инструментов: <источник>_<функция> (в режиме --compact: <источник>(action='<функция>', params={...})). "
+    "Имена инструментов: <источник>_<функция> (в режиме --compact: <источник>(action='<функция>', params={...}); "
+    "в режиме --minimal: kz_catalog(source='...') и kz_call(tool='<имя>', params={...})). "
     "Маршрутизация по темам (даже если пользователь задал вопрос обычными словами):\n"
-    "- Законы, приказы, правила, НПА РК: сначала zan(find_npa) по юридическим корням слов "
-    "(например 'прикреплен', 'медицинский осмотр'), затем zan(get_npa_full_text, save_to='<абсолютный путь>') "
-    "для сохранения текста в файл; резерв adilet(search_docs/get_doc/find_zan_id).\n"
+    "- Законы, приказы, правила, НПА РК: сначала zan(find_npa) по словам/корням, затем сразу "
+    "zan(get_npa_full_text, zan_id=..., save_to='<абсолютный путь>') для сохранения в файл. "
+    "Если zan_find_npa нашел действующий акт и save_to вернул сохраненный файл с размером, сразу отвечай "
+    "пользователю и не трать время на повторные проверки через adilet, index_info и чтение файла через shell. "
+    "Резерв: adilet(search_docs/get_doc/find_zan_id).\n"
     "- Компании РК (биржа, акционеры, отчетность): kase(find_issuer), dfo(find_company), data_egov.\n"
     "- Госзакупки, тендеры, контракты, договоры: zakup(search_contracts с organization='<БИН или название>', "
     "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(search_lots/search_announcements).\n"
@@ -581,10 +690,15 @@ INSTRUCTIONS = (
 )
 
 
-def build_server(compact: bool = False):
+def build_server(compact: bool = False, minimal: bool = False):
     server = _Server(name="kz-osint-sources", instructions=INSTRUCTIONS)
     add_params = inspect.signature(server.add_tool).parameters
-    tools = load_compact_tools() if compact else load_tools()
+    if minimal:
+        tools = load_minimal_tools()
+    elif compact:
+        tools = load_compact_tools()
+    else:
+        tools = load_tools()
     for tool, wrapper, description, _src in tools:
         kwargs = {"name": tool, "description": description}
         if "structured_output" in add_params:
@@ -595,18 +709,28 @@ def build_server(compact: bool = False):
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    compact = "--compact" in argv or os.environ.get("KZ_OSINT_COMPACT", "").strip() in ("1", "true", "yes")
+    minimal = "--minimal" in argv or os.environ.get("KZ_OSINT_MINIMAL", "").strip() in ("1", "true", "yes")
+    compact = (not minimal) and (
+        "--compact" in argv or os.environ.get("KZ_OSINT_COMPACT", "").strip() in ("1", "true", "yes")
+    )
     if "--list" in argv:
-        tools = load_compact_tools() if compact else load_tools()
+        if minimal:
+            tools = load_minimal_tools()
+            mode = " (minimal)"
+        elif compact:
+            tools = load_compact_tools()
+            mode = " (compact)"
+        else:
+            tools = load_tools()
+            mode = ""
         for tool, _w, description, _s in tools:
-            first = description.splitlines()[0] if compact else (
+            first = description.splitlines()[0] if (compact or minimal) else (
                 description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
             )
             print(f"{tool:36} {first}")
-        mode = " (compact)" if compact else ""
         print(f"\nВсего инструментов{mode}: {len(tools)}")
         return
-    build_server(compact=compact).run("stdio")
+    build_server(compact=compact, minimal=minimal).run("stdio")
 
 
 if __name__ == "__main__":
