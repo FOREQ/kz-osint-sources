@@ -24,12 +24,12 @@ description: >-
 
 - **Законы, приказы и другие НПА РК:**
   1. Сначала всегда вызывай офлайн-индекс `zan_find_npa` (без запросов в сеть). Подбирай официальные юридические корни слов (например, «прикреплен», «первичную медико-санитарную», «медицинский осмотр», а не разговорное «поликлиника»).
-  2. Полный текст найденного акта забирай через `zan_get_npa_full_text(zan_id=...)`.
+  2. Полный текст найденного акта забирай через `zan_get_npa_full_text(zan_id=...)`. Если известен номер регистрации или V-номер Әділет (например `V2000021642`), его `zan_id` ищет `adilet_find_zan_id`, а запасной поиск и тексты есть в `adilet_search_docs` и `adilet_get_doc`.
   3. Для проектов НПА на обсуждении используй `legalacts_search_drafts` и `legalacts_get_draft`.
-  4. Не уходи в веб-поиск и на `adilet.zan.kz`, пока не проверил `zan_find_npa`.
+  4. Не уходи в веб-поиск, пока не проверил `zan_find_npa`, `zan_search_npa` и `adilet_search_docs`.
 - **Компании:** `kase_*` (листинговые АО), `dfo_*` (финотчетность АО и ОПИ по БИН), `data_egov_*` (каталог и `gbd_ul` при наличии `DATA_EGOV_API_KEY`). Для лицензий `elicense_find_licenses` и КГД без токена давай ссылку на ручную проверку.
-- **Госзакупки:** `zakup_search_lots`, `zakup_search_announcements`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`.
-- **Земля и кадастр:** `egkn_get_parcel` по 11-значному кадастровому номеру, `egkn_list_districts` для справочника районов.
+- **Госзакупки:** `zakup_search_lots`, `zakup_search_announcements`, `zakup_search_organizations`, `zakup_search_contracts` (договоры по БИН/названию заказчика или поставщика, дате, объявлению), `zakup_get_contract` (карточка договора и ссылки на PDF), `zakup_list_unreliable_suppliers`.
+- **Земля и кадастр:** `egkn_get_parcel` по 11-значному кадастровому номеру, `egkn_search` по адресу (регион и район определяются автоматически; в названиях улиц ЕГКН учитывает казахские буквы, например Достық), `egkn_parcels_at` по координатам (автоподбор района в Астане, Алматы и Шымкенте), `egkn_find_district` для поиска кодов районов.
 - **Бюджет и инвестпроекты:** `budget_search`, `budget_get_program`, `dialog_search`, `invest_list_projects`, `invest_list_press_releases`.
 - **Статистика:** `stat_list_tables` + `stat_read_xlsx` (свежие таблицы БНС), `new_taldau_*` (таблицы по регионам и XLSX), `taldau_*` (длинные ряды), `ai_taldau_ask` / `ai_taldau_create_report` (вопросы на естественном языке и отчеты PDF/DOCX/PPTX/XLSX), `qamqor_*` (правовая статистика).
 - **Экономика и жилье:** `nbk_*` (базовая ставка, курсы, кредиты и ипотека), `enpf_*` (изъятия пенсионных накоплений), `krisha_price_per_m2_trend` / `krisha_listing_views` / `krisha_price_analysis`.
