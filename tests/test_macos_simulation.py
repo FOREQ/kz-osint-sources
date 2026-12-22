@@ -1,0 +1,286 @@
+"""Симуляция установки на macOS (MacBook) и кроссплатформенные проверки kz-osint-sources.
+
+Запуск:
+    python tests/test_macos_simulation.py
+    python -m unittest tests/test_macos_simulation.py -v
+
+Что проверяет:
+1. install.sh имеет Unix LF (без CRLF), не использует PowerShell и проходит bash -n.
+2. Симуляция MacBook (Apple Silicon, uname -s == Darwin, uname -m == arm64) в реальном bash:
+   - изолированный HOME с пробелами ("Library/Application Support/Claude/...");
+   - запуск install.sh --offline --skip-venv --clients all;
+   - проверка сгенерированных JSON (Claude Desktop, Antigravity) и TOML (Codex, Grok):
+     UTF-8 без BOM, абсолютные POSIX-пути без ~ и без обратных слешей, сохранение
+     существующих серверов и настроек, копирование skills/kz-factcheck/SKILL.md;
+   - повторный запуск (идемпотентность, без дублей секций в TOML).
+3. Симуляция Windows (KZ_OSINT_OS=Windows) через scripts/configure_clients.py.
+4. Проверка JSON-манифестов плагина и маркетплейса (валидный UTF-8 без BOM).
+5. Живой MCP stdio handshake (initialize + notifications/initialized + tools/list).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def find_bash() -> str | None:
+    if os.name != "nt":
+        return shutil.which("bash")
+    candidates = [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files\Git\usr\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+    ]
+    for path in candidates:
+        if Path(path).exists():
+            return path
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower():
+        return found
+    return None
+
+
+def win_to_posix(path: Path) -> str:
+    raw = str(path.resolve())
+    if os.name == "nt" and len(raw) >= 2 and raw[1] == ":":
+        return f"/{raw[0].lower()}/{raw[2:].lstrip(os.sep).replace(os.sep, '/')}"
+    return raw
+
+
+class MacOSSimulationTests(unittest.TestCase):
+    def test_install_sh_lf_and_syntax(self) -> None:
+        install_sh = ROOT / "install.sh"
+        raw = install_sh.read_bytes()
+        self.assertTrue(raw.startswith(b"#!/usr/bin/env bash\n"), "install.sh должен начинаться с #!/usr/bin/env bash и LF")
+        self.assertNotIn(b"\r\n", raw, "install.sh содержит CRLF: на macOS это сломает shebang")
+        text = raw.decode("utf-8")
+        code_only = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("powershell", code_only.lower(), "install.sh не должен вызывать PowerShell")
+
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash не найден в системе")
+        res = subprocess.run(
+            [bash, "-n", win_to_posix(install_sh)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"bash -n install.sh failed: {res.stderr}")
+
+    def test_macos_full_install_simulation(self) -> None:
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash не найден в системе")
+
+        with tempfile.TemporaryDirectory(prefix="kz_osint_macos_sim_") as tmp:
+            tmp_path = Path(tmp)
+            fake_home = tmp_path / "Users" / "macbook_student"
+            fake_bin = tmp_path / "fake_bin"
+            fake_bin.mkdir(parents=True)
+
+            # Мок uname: имитируем MacBook на Apple Silicon (Darwin / arm64)
+            uname_mock = fake_bin / "uname"
+            uname_mock.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [ \"${1:-}\" = \"-m\" ]; then echo arm64; else echo Darwin; fi\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            try:
+                uname_mock.chmod(0o755)
+            except OSError:
+                pass
+
+            # Предзаполненные конфиги пользователя MacBook (с пробелами в пути Claude!)
+            claude_cfg = fake_home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+            claude_cfg.parent.mkdir(parents=True, exist_ok=True)
+            claude_cfg.write_text(
+                json.dumps({"mcpServers": {"existing-mcp": {"command": "/usr/local/bin/demo", "args": []}}}, indent=2),
+                encoding="utf-8", newline="\n",
+            )
+
+            ag_cfg = fake_home / ".gemini" / "config" / "mcp_config.json"
+            ag_cfg.parent.mkdir(parents=True, exist_ok=True)
+            ag_cfg.write_text(
+                json.dumps({"mcpServers": {"keep-me": {"command": "/opt/bin/x", "args": []}}}, indent=2),
+                encoding="utf-8", newline="\n",
+            )
+
+            codex_cfg = fake_home / ".codex" / "config.toml"
+            codex_cfg.parent.mkdir(parents=True, exist_ok=True)
+            codex_cfg.write_text('model = "gpt-5"\n', encoding="utf-8", newline="\n")
+
+            grok_cfg = fake_home / ".grok" / "config.toml"
+            grok_cfg.parent.mkdir(parents=True, exist_ok=True)
+            grok_cfg.write_text('model = "grok-4"\n', encoding="utf-8", newline="\n")
+
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            env["KZ_OSINT_PYTHON"] = win_to_posix(Path(sys.executable))
+            env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+
+            install_cmd = [
+                bash, "-c",
+                f'export PATH="{win_to_posix(fake_bin)}:$PATH"; '
+                f'exec bash "{win_to_posix(ROOT / "install.sh")}" --offline --skip-venv --clients all',
+            ]
+            # Первый прогон
+            r1 = subprocess.run(install_cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r1.returncode, 0, f"install.sh failed:\nSTDOUT:\n{r1.stdout}\nSTDERR:\n{r1.stderr}")
+            self.assertIn("Darwin / arm64", r1.stdout)
+            self.assertIn("Всего инструментов:", r1.stdout)
+
+            # Повторный прогон (проверка идемпотентности)
+            r2 = subprocess.run(install_cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r2.returncode, 0, f"install.sh 2nd run failed:\n{r2.stderr}")
+
+            # 1. Проверяем Claude Desktop (macOS Application Support)
+            claude_bytes = claude_cfg.read_bytes()
+            self.assertFalse(claude_bytes.startswith(b"\xef\xbb\xbf"), "JSON не должен содержать UTF-8 BOM")
+            claude_data = json.loads(claude_bytes.decode("utf-8"))
+            self.assertIn("existing-mcp", claude_data["mcpServers"])
+            self.assertIn("kz-osint", claude_data["mcpServers"])
+            kz_entry = claude_data["mcpServers"]["kz-osint"]
+            self.assertNotIn("~", kz_entry["command"])
+            self.assertNotIn("\\", kz_entry["command"])
+            self.assertTrue(kz_entry["args"][0].endswith("/mcp/server.py"))
+            self.assertNotIn("\\", kz_entry["args"][0])
+
+            # 2. Проверяем Antigravity
+            ag_bytes = ag_cfg.read_bytes()
+            self.assertFalse(ag_bytes.startswith(b"\xef\xbb\xbf"))
+            ag_data = json.loads(ag_bytes.decode("utf-8"))
+            self.assertIn("keep-me", ag_data["mcpServers"])
+            self.assertIn("kz-osint", ag_data["mcpServers"])
+
+            # 3. Проверяем Codex TOML (валидный TOML, без дублей после 2 запусков)
+            codex_bytes = codex_cfg.read_bytes()
+            self.assertFalse(codex_bytes.startswith(b"\xef\xbb\xbf"))
+            codex_text = codex_bytes.decode("utf-8")
+            self.assertEqual(codex_text.count("[mcp_servers.kz-osint]"), 1)
+            codex_data = tomllib.loads(codex_text)
+            self.assertEqual(codex_data.get("model"), "gpt-5")
+            self.assertTrue(codex_data["mcp_servers"]["kz-osint"]["args"][0].endswith("/mcp/server.py"))
+
+            # 4. Проверяем Grok TOML и навык SKILL.md
+            grok_data = tomllib.loads(grok_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(grok_data.get("model"), "grok-4")
+            self.assertIn("kz-osint", grok_data["mcp_servers"])
+            grok_skill = fake_home / ".grok" / "skills" / "kz-factcheck" / "SKILL.md"
+            self.assertTrue(grok_skill.exists(), "Навык kz-factcheck должен копироваться для Grok")
+
+    def test_windows_config_generation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="kz_osint_win_sim_") as tmp:
+            fake_home = Path(tmp) / "User Profile"
+            fake_appdata = fake_home / "AppData" / "Roaming"
+            fake_appdata.mkdir(parents=True, exist_ok=True)
+            env = os.environ.copy()
+            env["KZ_OSINT_OS"] = "Windows"
+            env["USERPROFILE"] = str(fake_home)
+            env["HOME"] = str(fake_home)
+            env["APPDATA"] = str(fake_appdata)
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "configure_clients.py"),
+                    "--repo", str(ROOT),
+                    "--python", r"C:\kz-osint-sources\.venv\Scripts\python.exe",
+                    "--clients", "all",
+                ],
+                env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            claude_cfg = fake_appdata / "Claude" / "claude_desktop_config.json"
+            self.assertTrue(claude_cfg.exists())
+            self.assertFalse(claude_cfg.read_bytes().startswith(b"\xef\xbb\xbf"))
+            data = json.loads(claude_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(data["mcpServers"]["kz-osint"]["command"], r"C:\kz-osint-sources\.venv\Scripts\python.exe")
+
+            codex_cfg = fake_home / ".codex" / "config.toml"
+            codex_data = tomllib.loads(codex_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(
+                codex_data["mcp_servers"]["kz-osint"]["command"],
+                r"C:\kz-osint-sources\.venv\Scripts\python.exe",
+            )
+
+    def test_manifests_valid_utf8_no_bom(self) -> None:
+        manifests = [
+            ROOT / "plugin.json",
+            ROOT / "mcp.json",
+            ROOT / ".mcp.json",
+            ROOT / ".agents" / "plugins" / "marketplace.json",
+            ROOT / ".codex-plugin" / "plugin.json",
+            ROOT / ".claude-plugin" / "marketplace.json",
+            ROOT / ".claude-plugin" / "plugin.json",
+        ]
+        for path in manifests:
+            self.assertTrue(path.exists(), f"Отсутствует манифест {path}")
+            raw = path.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"BOM в {path}")
+            parsed = json.loads(raw.decode("utf-8"))
+            self.assertIsInstance(parsed, dict)
+
+    def test_mcp_stdio_handshake_and_tools(self) -> None:
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "mcp" / "server.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            init_req = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "macos-sim-test", "version": "1.0"},
+                },
+            }
+            notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            list_req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps(init_req) + "\n")
+            proc.stdin.flush()
+            line1 = proc.stdout.readline()
+            resp1 = json.loads(line1)
+            self.assertEqual(resp1.get("id"), 1)
+            self.assertIn("result", resp1)
+
+            proc.stdin.write(json.dumps(notif) + "\n")
+            proc.stdin.write(json.dumps(list_req) + "\n")
+            proc.stdin.flush()
+            line2 = proc.stdout.readline()
+            resp2 = json.loads(line2)
+            self.assertEqual(resp2.get("id"), 2)
+            tools = resp2["result"]["tools"]
+            self.assertGreaterEqual(len(tools), 100)
+            names = {t["name"] for t in tools}
+            for expected in ("zan_find_npa", "zan_get_npa_full_text", "kase_find_issuer", "nbk_current_base_rate", "egkn_get_parcel"):
+                self.assertIn(expected, names)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
