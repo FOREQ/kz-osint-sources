@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Быстрая установка kz-osint-sources на macOS и Linux (без PowerShell).
+# Использование:
+#   ./install.sh                     создать .venv, поставить зависимости, проверить и настроить найденные клиенты
+#   ./install.sh --clients all       настроить все клиенты (claude, antigravity, codex, grok)
+#   ./install.sh --clients claude,codex
+#   ./install.sh --no-configure      только .venv и зависимости
+#   ./install.sh --offline           без установки из сети и без сетевого selfcheck
+#   ./install.sh --skip-venv         использовать системный python3 без создания .venv
+#   ./install.sh --dry-run           показать, какие конфиги изменятся, без записи
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OS_NAME="$(uname -s 2>/dev/null || echo Linux)"
+ARCH_NAME="$(uname -m 2>/dev/null || echo unknown)"
+
+CLIENTS="auto"
+DO_CONFIGURE=1
+OFFLINE=0
+SKIP_VENV=0
+SKIP_CHECK=0
+DRY_RUN=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --clients)
+      CLIENTS="${2:-auto}"
+      shift 2
+      ;;
+    --clients=*)
+      CLIENTS="${1#*=}"
+      shift
+      ;;
+    --no-configure)
+      DO_CONFIGURE=0
+      shift
+      ;;
+    --offline)
+      OFFLINE=1
+      shift
+      ;;
+    --skip-venv)
+      SKIP_VENV=1
+      shift
+      ;;
+    --skip-check)
+      SKIP_CHECK=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,10p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "Неизвестный параметр: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+echo "=== kz-osint-sources: установка ($OS_NAME / $ARCH_NAME) ==="
+
+is_good_python() {
+  local cand="$1"
+  [ -n "$cand" ] || return 1
+  if [ ! -x "$cand" ] && ! command -v "$cand" >/dev/null 2>&1; then
+    return 1
+  fi
+  "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1
+}
+
+find_python() {
+  local cand
+  if [ -n "${KZ_OSINT_PYTHON:-}" ] && is_good_python "$KZ_OSINT_PYTHON"; then
+    echo "$KZ_OSINT_PYTHON"
+    return 0
+  fi
+  for cand in \
+    /opt/homebrew/bin/python3 \
+    /usr/local/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/3.10/bin/python3 \
+    python3.14 python3.13 python3.12 python3.11 python3.10 python3 python
+  do
+    if is_good_python "$cand"; then
+      if [ -x "$cand" ]; then
+        echo "$cand"
+      else
+        command -v "$cand"
+      fi
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! BASE_PYTHON="$(find_python)"; then
+  echo "Ошибка: не найден Python 3.10 или новее." >&2
+  if [ "$OS_NAME" = "Darwin" ]; then
+    echo "На macOS установите Python: brew install python   или с https://www.python.org/downloads/macos/" >&2
+  else
+    echo "На Linux установите Python: sudo apt install -y python3 python3-venv python3-pip" >&2
+  fi
+  exit 1
+fi
+
+PY_VER="$("$BASE_PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")"
+echo "Python: $BASE_PYTHON ($PY_VER)"
+
+if [ "$SKIP_VENV" -eq 1 ]; then
+  VENV_PYTHON="$BASE_PYTHON"
+else
+  VENV_DIR="$SCRIPT_DIR/.venv"
+  if [ ! -d "$VENV_DIR" ]; then
+    echo "Создаю виртуальное окружение .venv..."
+    "$BASE_PYTHON" -m venv "$VENV_DIR"
+  fi
+  if [ -x "$VENV_DIR/bin/python" ]; then
+    VENV_PYTHON="$VENV_DIR/bin/python"
+  elif [ -x "$VENV_DIR/Scripts/python.exe" ]; then
+    VENV_PYTHON="$VENV_DIR/Scripts/python.exe"
+  else
+    echo "Ошибка: не найден интерпретатор внутри $VENV_DIR" >&2
+    exit 1
+  fi
+  if [ "$OFFLINE" -eq 0 ]; then
+    echo "Устанавливаю зависимости из requirements.txt..."
+    "$VENV_PYTHON" -m pip install --disable-pip-version-check -q -r "$SCRIPT_DIR/requirements.txt"
+  fi
+fi
+
+echo "Проверяю список MCP-инструментов..."
+TOOL_SUMMARY="$("$VENV_PYTHON" "$SCRIPT_DIR/mcp/server.py" --list | tail -n 1)"
+echo "$TOOL_SUMMARY"
+
+if [ "$OFFLINE" -eq 0 ] && [ "$SKIP_CHECK" -eq 0 ]; then
+  echo "Быстрая проверка сети (kase, nbk, nic)..."
+  "$VENV_PYTHON" "$SCRIPT_DIR/mcp/selfcheck.py" kase nbk nic || echo "Предупреждение: часть источников не ответила (возможно, вы вне Казахстана или нет сети)."
+fi
+
+if [ "$DO_CONFIGURE" -eq 1 ]; then
+  echo "Настраиваю MCP-клиенты (--clients $CLIENTS)..."
+  CFG_ARGS=(--repo "$SCRIPT_DIR" --python "$VENV_PYTHON" --clients "$CLIENTS")
+  if [ "$DRY_RUN" -eq 1 ]; then
+    CFG_ARGS+=(--dry-run)
+  fi
+  KZ_OSINT_OS="$OS_NAME" "$VENV_PYTHON" "$SCRIPT_DIR/scripts/configure_clients.py" "${CFG_ARGS[@]}"
+fi
+
+echo "Готово. Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok, чтобы подхватить kz-osint."

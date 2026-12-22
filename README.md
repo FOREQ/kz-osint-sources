@@ -171,10 +171,34 @@ kz-osint-sources/
 
 Нужен Python 3.10 или новее.
 
+### Быстрая установка одной командой
+
+**macOS и Linux (без PowerShell):**
+
 ```bash
 git clone https://github.com/FOREQ/kz-osint-sources.git
 cd kz-osint-sources
-python -m venv .venv
+bash install.sh
+```
+
+Скрипт сам находит Python 3.10+ (включая Homebrew `/opt/homebrew/bin/python3` на Apple Silicon), создает `.venv`, ставит `requirements.txt` (вместе с `truststore` для системных сертификатов macOS), проверяет сервер и прописывает абсолютные пути без `~` в найденные клиенты (Claude Desktop, Antigravity, Codex, Grok). Чтобы сразу настроить конкретные клиенты: `bash install.sh --clients claude,codex`.
+
+**Windows:**
+
+```powershell
+git clone https://github.com/FOREQ/kz-osint-sources.git
+cd kz-osint-sources
+.\install.bat
+```
+
+Или напрямую `powershell -ExecutionPolicy Bypass -File .\install.ps1`. Для проверки кроссплатформенной установки и симуляции MacBook: `python tests/test_macos_simulation.py`.
+
+### Ручная установка
+
+```bash
+git clone https://github.com/FOREQ/kz-osint-sources.git
+cd kz-osint-sources
+python3 -m venv .venv
 # Windows: .venv\Scripts\activate    macOS и Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
