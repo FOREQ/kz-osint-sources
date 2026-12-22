@@ -1,14 +1,16 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kz-osint",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Казахстанские открытые источники для проверки фактов: компании, земля, госзакупки, НПА (с офлайн-индексом zan.gov.kz), бюджет, статистика (Талдау, новый Талдау, AI TALDAU, БНС, Qamqor), экономика и домены .kz.",
-  "skills": "./skills/",
-  "mcpServers": "./mcp.json",
+  "repository": "https://github.com/FOREQ/kz-osint-sources",
   "extensions": {
     "com.openai": {
+      "requires_local_executor": true,
       "interface": {
-        "displayName": "KZ OSINT Sources"
+        "displayName": "KZ OSINT Sources",
+        "shortDescription": "Открытые источники Казахстана (MCP)",
+        "category": "Research"
       }
     }
   }
