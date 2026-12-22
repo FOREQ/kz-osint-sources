@@ -1,8 +1,10 @@
 """MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
 
 Запуск (stdio):
-    python mcp/server.py            запустить сервер
-    python mcp/server.py --list     показать инструменты и выйти
+    python mcp/server.py              запустить сервер (все 113 инструментов)
+    python mcp/server.py --compact    компактный режим (26 инструментов по источникам, для клиентов с лимитом 32)
+    python mcp/server.py --list       показать инструменты и выйти
+    python mcp/server.py --compact --list
 
 Каждая функция из sources/<папка>/<модуль>.py становится инструментом
 с именем <префикс>_<функция>, например kase_find_issuer или zakup_search_lots.
@@ -413,11 +415,129 @@ def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     return tools
 
 
+def _format_sig(wrapper: typing.Callable) -> str:
+    sig = inspect.signature(wrapper)
+    parts = []
+    for p in sig.parameters.values():
+        if p.default is inspect.Parameter.empty:
+            parts.append(p.name)
+        else:
+            parts.append(f"{p.name}={p.default!r}")
+    return "(" + ", ".join(parts) + ")"
+
+
+def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
+    """Группирует все 113 функций в 26 инструментов (по одному на источник).
+    Укладывается в лимит 32 MCP-инструментов у ChatGPT Desktop / Codex."""
+    all_tools = load_tools()
+    groups: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
+    for tool_name, wrapper, description, src in all_tools:
+        group = "zan" if src.prefix == "zanidx" else src.prefix
+        # Извлекаем короткое имя действия (без префикса)
+        prefix_dash = f"{group}_"
+        short_action = tool_name[len(prefix_dash):] if tool_name.startswith(prefix_dash) else tool_name
+        # Например enpf_withdrawals -> withdrawals, adilet_url -> url
+        if short_action == tool_name and "_" in tool_name and tool_name.startswith(src.prefix + "_"):
+            short_action = tool_name[len(src.prefix) + 1:]
+        groups.setdefault(group, []).append((short_action, tool_name, wrapper, description, src))
+
+    compact_tools: list[tuple[str, typing.Callable, str, Source]] = []
+    for group, entries in groups.items():
+        # Сводим дубликаты имен действий, если вдруг совпали
+        action_map: dict[str, tuple[str, typing.Callable, str]] = {}
+        alias_map: dict[str, str] = {}
+        action_order: list[str] = []
+        lines: list[str] = []
+        notes: list[str] = []
+        seen_notes: set[str] = set()
+        first_src = entries[0][4]
+
+        for short_action, full_name, wrapper, description, src in entries:
+            key = short_action if short_action not in action_map else full_name
+            action_order.append(key)
+            sig_str = _format_sig(wrapper)
+            action_map[key] = (full_name, wrapper, sig_str)
+            alias_map[key.lower()] = key
+            alias_map[full_name.lower()] = key
+            if src.note and src.note not in seen_notes:
+                seen_notes.add(src.note)
+                notes.append(src.note)
+            doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+            lines.append(f"- {key}{sig_str}: {doc_first[:140]}")
+
+        action_literal = typing.Literal.__getitem__(tuple(action_order))
+
+        def _make_dispatcher(grp: str, amap: dict, aliases: dict, order: list[str], act_type):
+            async def dispatcher(action: act_type, params: dict[str, typing.Any] | None = None) -> str:
+                raw_action = str(action or "").strip()
+                resolved = aliases.get(raw_action.lower())
+                if not resolved:
+                    allowed = ", ".join(order)
+                    raise ToolFailure(
+                        f"Неизвестное действие {raw_action!r} для источника {grp}. "
+                        f"Доступные действия: {allowed}."
+                    )
+                _full_name, fn_wrapper, sig_str = amap[resolved]
+                call_args: dict[str, typing.Any] = {}
+                if isinstance(params, str) and params.strip():
+                    try:
+                        parsed = json.loads(params)
+                        if isinstance(parsed, dict):
+                            call_args = parsed
+                    except json.JSONDecodeError as exc:
+                        raise ToolFailure(
+                            f"Аргумент params должен быть JSON-объектом: {exc}. "
+                            f"Сигнатура {grp}(action={resolved!r}): {sig_str}"
+                        ) from None
+                elif isinstance(params, dict):
+                    call_args = dict(params)
+                elif params is not None:
+                    raise ToolFailure(
+                        f"Аргумент params должен быть словарем, получено {type(params).__name__}. "
+                        f"Сигнатура {grp}(action={resolved!r}): {sig_str}"
+                    )
+                try:
+                    return await fn_wrapper(**call_args)
+                except TypeError as exc:
+                    raise ToolFailure(
+                        f"Неверные параметры для {grp}(action={resolved!r}): {exc}. "
+                        f"Ожидается: {sig_str}"
+                    ) from None
+
+            dispatcher.__name__ = grp
+            dispatcher.__qualname__ = grp
+            p_action = inspect.Parameter("action", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=act_type)
+            p_params = inspect.Parameter(
+                "params",
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                default=None,
+                annotation=typing.Optional[dict[str, typing.Any]],
+            )
+            dispatcher.__signature__ = inspect.Signature([p_action, p_params], return_annotation=str)
+            dispatcher.__annotations__ = {
+                "action": act_type,
+                "params": typing.Optional[dict[str, typing.Any]],
+                "return": str,
+            }
+            return dispatcher
+
+        wrapper_fn = _make_dispatcher(group, action_map, alias_map, action_order, action_literal)
+        header = f"Источник: {first_src.title} ({first_src.site})."
+        desc_parts = [header]
+        if notes:
+            desc_parts.append(" ".join(notes))
+        desc_parts.append("Действия (передайте action и словарь params):\n" + "\n".join(lines))
+        compact_tools.append((group, wrapper_fn, "\n\n".join(desc_parts), first_src))
+    return compact_tools
+
+
 INSTRUCTIONS = (
     "Казахстанские открытые источники: компании, земля, закупки, НПА, бюджет, статистика, "
-    "экономика и жилье, домены. Имена инструментов: <источник>_<функция>. "
+    "экономика и жилье, домены. Имена инструментов: <источник>_<функция> (в режиме --compact: "
+    "<источник>(action='<функция>', params={...}), доступны все 26 источников и 113 функций). "
     "Для поиска действующих законов и приказов РК начинай с офлайн-индекса zan_find_npa "
-    "(подбирай официальные юридические корни слов), а полный текст забирай через zan_get_npa_full_text. "
+    "(в --compact: zan(action='find_npa', params={'query': '...'})), а полный текст забирай через "
+    "zan_get_npa_full_text (в --compact: zan(action='get_npa_full_text', params={'zan_id': ...})). "
     "Если инструмент вернул сообщение \"не сработал\", следуй шагам в сообщении: открой сайт "
     "в браузере, найди новый запрос, обнови модуль в sources/ и сверь с контрольными значениями в README. "
     "Перед любой работой через браузер проверь, есть ли у тебя инструмент управления браузером; "
@@ -428,10 +548,11 @@ INSTRUCTIONS = (
 )
 
 
-def build_server():
+def build_server(compact: bool = False):
     server = _Server(name="kz-osint-sources", instructions=INSTRUCTIONS)
     add_params = inspect.signature(server.add_tool).parameters
-    for tool, wrapper, description, _src in load_tools():
+    tools = load_compact_tools() if compact else load_tools()
+    for tool, wrapper, description, _src in tools:
         kwargs = {"name": tool, "description": description}
         if "structured_output" in add_params:
             kwargs["structured_output"] = False
@@ -441,14 +562,18 @@ def build_server():
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    compact = "--compact" in argv or os.environ.get("KZ_OSINT_COMPACT", "").strip() in ("1", "true", "yes")
     if "--list" in argv:
-        tools = load_tools()
+        tools = load_compact_tools() if compact else load_tools()
         for tool, _w, description, _s in tools:
-            first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+            first = description.splitlines()[0] if compact else (
+                description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+            )
             print(f"{tool:36} {first}")
-        print(f"\nВсего инструментов: {len(tools)}")
+        mode = " (compact)" if compact else ""
+        print(f"\nВсего инструментов{mode}: {len(tools)}")
         return
-    build_server().run("stdio")
+    build_server(compact=compact).run("stdio")
 
 
 if __name__ == "__main__":

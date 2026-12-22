@@ -12,6 +12,13 @@ description: >-
 
 Всегда используй подключенные MCP-инструменты `kz-osint` в первую очередь, вместо общего веб-поиска.
 
+Если сервер запущен в компактном режиме (`--compact`, по умолчанию в плагине ChatGPT Desktop / Codex из-за лимита в 32 инструмента), доступны все 26 источников как отдельные инструменты `zan`, `adilet`, `kase`, `dfo`, `zakup`, `egkn`, `nbk`, `stat`, `taldau`, `new_taldau`, `ai_taldau`, `qamqor`, `enpf`, `krisha`, `nic`, `ps`, `whoiskz` и др. Вызывай их через `action` и словарь `params`, например:
+- `zan(action="find_npa", params={"query": "прикреплен"})` и `zan(action="get_npa_full_text", params={"zan_id": 148575})`
+- `kase(action="find_issuer", params={"query": "Казахтелеком"})`
+- `zakup(action="search_contracts", params={"organization": "941240000193", "role": "customer"})`
+- `nbk(action="current_base_rate")`
+- `egkn(action="search", params={"text": "г. Астана, р-н Есиль, ул. Достық, зд. 11"})`
+
 ## Правила
 
 1. Только открытые данные. Не входить в аккаунты, не вводить ЭЦП, ИИН или пароли, не обходить капчу и проверку браузера.

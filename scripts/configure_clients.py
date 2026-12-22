@@ -129,15 +129,16 @@ def _strip_toml_section(text: str, section_prefix: str) -> str:
     return "\n".join(out)
 
 
-def update_toml_config(path: Path, python_cmd: str, server_path: str, dry_run: bool) -> str:
+def update_toml_config(path: Path, python_cmd: str, server_args: list[str], dry_run: bool) -> str:
     existing = ""
     if path.exists():
         existing = path.read_text(encoding="utf-8-sig")
     cleaned = _strip_toml_section(existing, "mcp_servers.kz-osint")
+    args_toml = ", ".join(_toml_str(a) for a in server_args)
     block = (
         "[mcp_servers.kz-osint]\n"
         f"command = {_toml_str(python_cmd)}\n"
-        f"args = [{_toml_str(server_path)}]\n"
+        f"args = [{args_toml}]\n"
     )
     rendered = (cleaned + "\n\n" + block) if cleaned.strip() else block
     if not dry_run:
@@ -196,7 +197,10 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("claude", "antigravity"):
             out = update_json_config(cfg, python_cmd, server_path, args.dry_run)
         else:
-            out = update_toml_config(cfg, python_cmd, server_path, args.dry_run)
+            # ChatGPT Desktop / Codex обрезает MCP-серверы на 32 инструментах:
+            # включаем --compact (26 инструментов по источникам = доступ ко всем 113 функциям).
+            srv_args = [server_path, "--compact"] if name == "codex" else [server_path]
+            out = update_toml_config(cfg, python_cmd, srv_args, args.dry_run)
         print(f"{prefix}OK {name:12s} -> {out}")
         if name == "grok":
             sk = install_skill(repo_root, home / ".grok" / "skills", args.dry_run)
