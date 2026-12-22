@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 
 import requests
 
@@ -180,13 +181,34 @@ def get_npa(zan_id: str | int, language: str = "rus", page: int = 1) -> dict:
     }
 
 
-def get_npa_full_text(zan_id: str | int, language: str = "rus", max_pages: int = 50) -> str:
-    """Весь текст акта: склеивает страницы get_npa."""
+def get_npa_full_text(zan_id: str | int, language: str = "rus", max_pages: int = 50,
+                      save_to: str | None = None) -> str | dict:
+    """Весь текст акта: склеивает страницы get_npa.
+    Если указан save_to (путь к файлу, лучше абсолютный), сохраняет полный текст
+    в UTF-8 напрямую на диск без обрезки и возвращает метаданные с размером файла."""
     first = get_npa(zan_id, language, 1)
     parts = [first["text"]]
     for p in range(2, min(first.get("pages") or 1, max_pages) + 1):
         parts.append(get_npa(zan_id, language, p)["text"])
-    return "\n".join(parts)
+    full_text = "\n".join(parts)
+    if save_to:
+        out_path = Path(save_to).expanduser().resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(full_text, encoding="utf-8", newline="\n")
+        return {
+            "zan_id": first.get("zan_id"),
+            "adilet_number": first.get("adilet_number"),
+            "title": first.get("title"),
+            "requisites": first.get("requisites"),
+            "status_text": first.get("status_text"),
+            "version_date": first.get("version_date"),
+            "pages": first.get("pages"),
+            "saved_to": str(out_path),
+            "chars": len(full_text),
+            "bytes": out_path.stat().st_size,
+            "preview": full_text[:400],
+        }
+    return full_text
 
 
 TOOLS = [search_npa, get_npa, get_npa_full_text]
