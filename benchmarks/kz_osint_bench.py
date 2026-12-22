@@ -1,11 +1,15 @@
 """Воспроизводимый статистический бенчмарк kz-osint-sources (20 бытовых задач, 7 доменов).
 
 Сравнивает режимы работы ИИ-клиентов на одинаковых бытовых запросах без упоминания MCP:
-- codex_mcp_low   : Codex (gpt-6-luna, reasoning=low)  + MCP kz-osint + web_search
-- codex_mcp_high  : Codex (gpt-6-luna, reasoning=high) + MCP kz-osint + web_search
-- codex_web_low   : Codex (gpt-6-luna, reasoning=low)  только web_search (без MCP)
-- codex_web_high  : Codex (gpt-6-luna, reasoning=high) только web_search (без MCP)
-- grok_mcp        : Grok CLI + MCP kz-osint
+- codex_mcp_low         : Codex (gpt-6-luna, reasoning=low)  + MCP kz-osint + web_search
+- codex_mcp_high        : Codex (gpt-6-luna, reasoning=high) + MCP kz-osint + web_search
+- codex_web_low         : Codex (gpt-6-luna, reasoning=low)  только web_search (без MCP)
+- codex_web_high        : Codex (gpt-6-luna, reasoning=high) только web_search (без MCP)
+- claude_sonnet_mcp_low : Claude Code (claude-sonnet-5-5, effort=low) + MCP kz-osint
+- claude_sonnet_web_low : Claude Code (claude-sonnet-5-5, effort=low) только веб (без MCP)
+- claude_sonnet_mcp_med : Claude Code (claude-sonnet-5-5, effort=medium) + MCP kz-osint
+- claude_sonnet_web_med : Claude Code (claude-sonnet-5-5, effort=medium) только веб (без MCP)
+- grok_mcp              : Grok CLI + MCP kz-osint
 
 Статистика (только stdlib Python):
 - Доля успешных ответов с 95% доверительным интервалом Вилсона;
@@ -21,7 +25,9 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
+import glob
 import json
 import math
 import os
@@ -32,6 +38,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -45,6 +52,42 @@ DEFAULT_GROK_EXE = os.environ.get(
     "GROK_EXE",
     str(pathlib.Path.home() / ".grok" / "bin" / "grok.exe"),
 )
+
+
+def find_claude_exe() -> str:
+    env_bin = os.environ.get("CLAUDE_EXE", "").strip()
+    if env_bin:
+        return env_bin
+    on_path = shutil.which("claude")
+    if on_path:
+        return on_path
+    # Встроенный бинарник Claude Code внутри Claude Desktop (Windows)
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        matches = sorted(
+            glob.glob(str(pathlib.Path(local_app) / "Claude-Data" / "*" / "claude-code" / "*" / "*" / "claude.exe")),
+            reverse=True,
+        )
+        if matches:
+            return matches[0]
+    return "claude"
+
+
+def _write_claude_mcp_config(out_dir: pathlib.Path) -> pathlib.Path:
+    cfg_path = out_dir / "claude_mcp_config.json"
+    if not cfg_path.exists():
+        py_venv = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        py_cmd = str(py_venv if py_venv.exists() else pathlib.Path(sys.executable))
+        payload = {
+            "mcpServers": {
+                "kz-osint": {
+                    "command": py_cmd,
+                    "args": [str(ROOT / "mcp" / "server.py")],
+                }
+            }
+        }
+        cfg_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cfg_path
 
 
 # --------------------------------------------------------------------------- эталоны
@@ -279,8 +322,10 @@ def grade_task(task: dict, answer: str, workdir: pathlib.Path, refs: dict) -> tu
 
 # --------------------------------------------------------------------------- запуск клиентов
 
-def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Path, timeout: int) -> dict:
+def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Path, timeout: int,
+              out_dir: pathlib.Path) -> dict:
     t0 = time.time()
+    run_cwd = None
     if arm.startswith("codex_"):
         is_mcp = "_mcp_" in arm
         effort = "low" if arm.endswith("_low") else "high"
@@ -303,6 +348,25 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
             "-",
         ])
         run_kw = {"input": task["prompt"]}
+    elif arm.startswith("claude_sonnet_"):
+        is_mcp = "_mcp_" in arm
+        effort = "low" if arm.endswith("_low") else "medium"
+        cmd = [
+            find_claude_exe(),
+            "-p", task["prompt"],
+            "--model", "claude-sonnet-5-5",
+            "--effort", effort,
+            "--no-session-persistence",
+            "--dangerously-skip-permissions",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--strict-mcp-config",
+        ]
+        if is_mcp:
+            cfg = _write_claude_mcp_config(out_dir)
+            cmd.extend(["--mcp-config", str(cfg)])
+        run_cwd = str(workdir)
+        run_kw = {"stdin": subprocess.DEVNULL}
     elif arm == "grok_mcp":
         cmd = [
             DEFAULT_GROK_EXE,
@@ -320,7 +384,7 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
     try:
         res = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, **run_kw,
+            timeout=timeout, cwd=run_cwd, **run_kw,
         )
         raw, err, rc = res.stdout or "", res.stderr or "", res.returncode
     except subprocess.TimeoutExpired as exc:
@@ -361,6 +425,29 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
             elif t == "agent_message" and it.get("text"):
                 msgs.append(str(it["text"]))
         answer = msgs[-1] if msgs else ""
+    elif arm.startswith("claude_sonnet_"):
+        for line in raw.splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            etype = ev.get("type")
+            if etype == "assistant" and isinstance(ev.get("message"), dict):
+                for block in ev["message"].get("content") or []:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "tool_use":
+                        name = str(block.get("name") or "")
+                        if name.startswith("mcp__"):
+                            mcp_tools.append(name.split("__")[-1])
+                        elif name in ("WebSearch", "WebFetch"):
+                            web_calls += 1
+                        elif name in ("Bash", "PowerShell"):
+                            cmd_calls += 1
+            elif etype == "result" and ev.get("result"):
+                answer = str(ev["result"])
     else:
         try:
             data = json.loads(raw)
@@ -525,8 +612,9 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Статистический бенчмарк kz-osint-sources")
     ap.add_argument("--arms", default="codex_mcp_low,codex_web_low",
-                    help="Список режимов через запятую (codex_mcp_low, codex_mcp_high, codex_web_low, codex_web_high, grok_mcp)")
+                    help="Список режимов через запятую (codex_mcp_low, codex_web_low, claude_sonnet_mcp_low, claude_sonnet_web_low, claude_sonnet_mcp_med, claude_sonnet_web_med, grok_mcp)")
     ap.add_argument("--repeats", type=int, default=1, help="Повторов каждой задачи (для стат. значимости: 1..3)")
+    ap.add_argument("--parallel-arms", action="store_true", help="Запускать разные режимы (arms) параллельно")
     ap.add_argument("--tasks", default="", help="Фильтр ID задач через запятую (по умолчанию все 20)")
     ap.add_argument("--categories", default="", help="Фильтр категорий через запятую")
     ap.add_argument("--timeout", type=int, default=180, help="Таймаут одной задачи, сек")
@@ -553,40 +641,57 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = pathlib.Path(args.out) if args.out else (ROOT / "benchmarks" / "runs" / time.strftime("%Y%m%d_%H%M%S"))
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Снимаю свежие официальные эталоны...")
+    print("Снимаю свежие официальные эталоны...", flush=True)
     refs = fetch_live_references()
     (out_dir / "references.json").write_text(json.dumps(refs, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
     records: list[dict] = []
+    lock = threading.Lock()
     total_runs = len(arms) * len(tasks) * args.repeats
-    done = 0
-    for rep in range(1, args.repeats + 1):
-        for task in tasks:
-            for arm in arms:
-                done += 1
-                wdir = out_dir / "work" / f"{arm}_r{rep}_{task['id']}"
-                if wdir.exists():
-                    shutil.rmtree(wdir)
-                wdir.mkdir(parents=True)
-                logp = out_dir / "logs" / f"{arm}_r{rep}_{task['id']}.jsonl"
-                logp.parent.mkdir(parents=True, exist_ok=True)
-                tr = run_trial(arm, task, wdir, logp, args.timeout)
-                passed, note = grade_task(task, tr["answer"], wdir, refs)
-                rec = {
-                    "arm": arm, "repeat": rep, "task_id": task["id"], "category": task["category"],
-                    "passed": passed, "grade_note": note, **tr,
-                }
-                records.append(rec)
-                # Сохраняем инкрементально после каждого прогона
-                (out_dir / "raw_results.json").write_text(
-                    json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
-                status = "PASS" if passed else "FAIL"
-                print(
-                    f"[{done:2d}/{total_runs}] {status} | {arm:14s} | r{rep} | {task['id']:25s} | "
-                    f"{tr['seconds']:5.1f}s | mcp={tr['mcp_calls']} web={tr['web_calls']} | {note}",
-                    flush=True,
-                )
+    counter = [0]
+
+    def run_single(arm: str, rep: int, task: dict) -> None:
+        wdir = out_dir / "work" / f"{arm}_r{rep}_{task['id']}"
+        if wdir.exists():
+            shutil.rmtree(wdir)
+        wdir.mkdir(parents=True)
+        logp = out_dir / "logs" / f"{arm}_r{rep}_{task['id']}.jsonl"
+        logp.parent.mkdir(parents=True, exist_ok=True)
+        tr = run_trial(arm, task, wdir, logp, args.timeout, out_dir)
+        passed, note = grade_task(task, tr["answer"], wdir, refs)
+        rec = {
+            "arm": arm, "repeat": rep, "task_id": task["id"], "category": task["category"],
+            "passed": passed, "grade_note": note, **tr,
+        }
+        with lock:
+            records.append(rec)
+            counter[0] += 1
+            done = counter[0]
+            (out_dir / "raw_results.json").write_text(
+                json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            status = "PASS" if passed else "FAIL"
+            print(
+                f"[{done:3d}/{total_runs}] {status} | {arm:21s} | r{rep} | {task['id']:25s} | "
+                f"{tr['seconds']:5.1f}s | mcp={tr['mcp_calls']} web={tr['web_calls']} | {note}",
+                flush=True,
+            )
+
+    def run_arm_sequence(arm: str) -> None:
+        for rep in range(1, args.repeats + 1):
+            for task in tasks:
+                run_single(arm, rep, task)
+
+    if args.parallel_arms and len(arms) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(arms)) as pool:
+            futs = [pool.submit(run_arm_sequence, arm) for arm in arms]
+            for f in futs:
+                f.result()
+    else:
+        for rep in range(1, args.repeats + 1):
+            for task in tasks:
+                for arm in arms:
+                    run_single(arm, rep, task)
 
     print("\n" + generate_report(records, out_dir))
     print(f"Отчеты сохранены в: {out_dir}")
