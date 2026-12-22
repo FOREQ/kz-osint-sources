@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
-import requests
+import re
+from pathlib import Pathquests
 from bs4 import BeautifulSoup
 
 from zan_gov_kz import get_npa, search_npa
@@ -88,10 +90,11 @@ def search_docs(query: str, lang: str = "rus", limit: int = 10) -> list[dict]:
     return out
 
 
-def get_doc(adilet_number: str, lang: str = "rus") -> dict:
+def get_doc(adilet_number: str, lang: str = "rus", save_to: str | None = None) -> dict:
     """Полный текст НПА с old.adilet.zan.kz по номеру adilet (например V2000021642).
     GET https://old.adilet.zan.kz/<rus|kaz>/docs/<номер>
-    Возвращает {adilet_number, title, url, old_url, text}."""
+    Если указан save_to (путь к файлу, лучше абсолютный), сохраняет полный текст в UTF-8
+    напрямую на диск без обрезки и возвращает метаданные с размером файла."""
     lang = "kaz" if lang == "kaz" else "rus"
     ngr = parse_adilet_number(adilet_number)["adilet_number"]
     url = f"{BASE}/{lang}/docs/{ngr}"
@@ -107,6 +110,20 @@ def get_doc(adilet_number: str, lang: str = "rus") -> dict:
     if not text:
         raise LayoutChanged(f"old.adilet.zan.kz: пустой текст документа {ngr}")
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    if save_to:
+        out_path = Path(save_to).expanduser().resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8", newline="\n")
+        return {
+            "adilet_number": ngr,
+            "title": title,
+            "url": f"{ADILET}/{lang}/docs/{ngr}",
+            "old_url": url,
+            "saved_to": str(out_path),
+            "chars": len(text),
+            "bytes": out_path.stat().st_size,
+            "preview": text[:400],
+        }
     return {
         "adilet_number": ngr,
         "title": title,
