@@ -11,7 +11,9 @@
 - claude_sonnet_web_med : Claude Code (claude-sonnet-5-5, effort=medium) только веб (без MCP)
 - agy_helium_mcp_low    : Antigravity CLI (Gemini Helium (Low)) + MCP kz-osint
 - agy_helium_web_low    : Antigravity CLI (Gemini Helium (Low)) только веб (без MCP)
-- grok_mcp              : Grok CLI + MCP kz-osint
+- grok_mcp_low          : Grok CLI (effort=low, --no-memory) + MCP kz-osint
+- grok_web_low          : Grok CLI (effort=low, --no-memory) только веб (без MCP)
+- grok_mcp              : алиас для grok_mcp_low
 
 Статистика (только stdlib Python):
 - Доля успешных ответов с 95% доверительным интервалом Вилсона;
@@ -411,15 +413,20 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
         ]
         run_cwd = str(workdir)
         run_kw = {"stdin": subprocess.DEVNULL}
-    elif arm == "grok_mcp":
+    elif arm in ("grok_mcp", "grok_mcp_low", "grok_web_low"):
+        is_web = (arm == "grok_web_low")
         cmd = [
             DEFAULT_GROK_EXE,
             "-p", task["prompt"],
             "--cwd", str(workdir),
+            "--reasoning-effort", "low",
+            "--no-memory",
             "--always-approve",
             "--output-format", "json",
             "--max-turns", "12",
         ]
+        if is_web:
+            cmd.extend(["--deny", "mcp__kz-osint__*", "--deny", "kz-osint"])
         run_kw = {}
     else:
         raise ValueError(f"Unknown arm: {arm}")
@@ -573,6 +580,16 @@ def paired_permutation_p(xs: list[float], ys: list[float], n_perm: int = 10000, 
     return (ge + 1) / (n_perm + 1)
 
 
+def cluster_bootstrap_ci(task_rates: list[float], n_boot: int = 10000, seed: int = 42) -> tuple[float, float]:
+    """95% кластерный бутстрэп-ДИ по средним на уровне независимых задач (без псевдорепликации)."""
+    m = len(task_rates)
+    if m == 0:
+        return 0.0, 0.0
+    rng = random.Random(seed)
+    means = sorted(sum(task_rates[rng.randrange(m)] for _ in range(m)) / m for _ in range(n_boot))
+    return means[int(0.025 * n_boot)], means[min(n_boot - 1, int(0.975 * n_boot))]
+
+
 def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
     arms = sorted({r["arm"] for r in records})
     categories = sorted({r["category"] for r in records})
@@ -582,10 +599,10 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
         "",
         f"Всего прогонов: **{len(records)}** | Режимы: `{', '.join(arms)}`",
         "",
-        "## 1. Сводка по режимам (с 95% доверительным интервалом Вилсона)",
+        "## 1. Сводка по режимам (95% ДИ Вилсона по прогонам и кластерный бутстрэп по задачам)",
         "",
-        "| Режим | Успех | 95% ДИ | Медиана времени | Среднее время | MCP вызовов (ср.) | Веб (ср.) |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Режим | Успех (прогоны) | 95% ДИ (Вилсон) | 95% кластер-ДИ (задачи) | Медиана времени | Среднее время | MCP (ср.) | Веб (ср.) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     summary_json: dict = {"arms": {}, "pairwise": [], "categories": {}}
 
@@ -594,6 +611,11 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
         n = len(sub)
         k = sum(1 for r in sub if r["passed"])
         lo, hi = wilson_ci(k, n)
+        by_task: dict[str, list[int]] = {}
+        for r in sub:
+            by_task.setdefault(r["task_id"], []).append(1 if r["passed"] else 0)
+        task_rates = [sum(vs) / len(vs) for vs in by_task.values()]
+        clo, chi = cluster_bootstrap_ci(task_rates)
         secs = [r["seconds"] for r in sub]
         med_s = statistics.median(secs) if secs else 0.0
         avg_s = statistics.mean(secs) if secs else 0.0
@@ -601,23 +623,25 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
         avg_web = statistics.mean(r["web_calls"] for r in sub) if sub else 0.0
         lines.append(
             f"| `{arm}` | **{k}/{n} ({100*k/n:.1f}%)** | [{100*lo:.1f}%, {100*hi:.1f}%] "
-            f"| {med_s:.1f}с | {avg_s:.1f}с | {avg_mcp:.1f} | {avg_web:.1f} |"
+            f"| [{100*clo:.1f}%, {100*chi:.1f}%] | {med_s:.1f}с | {avg_s:.1f}с | {avg_mcp:.1f} | {avg_web:.1f} |"
         )
         summary_json["arms"][arm] = {
             "passed": k, "total": n, "rate": round(k / n, 4) if n else 0.0,
-            "ci95": [round(lo, 4), round(hi, 4)],
+            "ci95_wilson": [round(lo, 4), round(hi, 4)],
+            "ci95_cluster_tasks": [round(clo, 4), round(chi, 4)],
+            "n_tasks": len(by_task),
             "median_sec": round(med_s, 2), "mean_sec": round(avg_s, 2),
             "mean_mcp": round(avg_mcp, 2), "mean_web": round(avg_web, 2),
         }
 
-    # Парные тесты статистической значимости
+    # Парные тесты статистической значимости (на уровне прогонов и на уровне независимых задач!)
     if len(arms) >= 2:
         lines.extend([
             "",
-            "## 2. Парные тесты статистической значимости (McNemar + Permutation)",
+            "## 2. Парные тесты статистической значимости (уровень задач N=20 и уровень прогонов)",
             "",
-            "| Пара (A vs B) | Пар N | A=1,B=0 | A=0,B=1 | McNemar p (точность) | Разница времени (A-B) | Perm p (время) |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            "| Пара (A vs B) | Задач | Разница точности (A-B) | Task Perm p (точность) | Task McNemar p (majority) | Run McNemar p | Разница времени (A-B) | Task Perm p (время) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
         ])
         by_arm_key = {(r["arm"], r["task_id"], r["repeat"]): r for r in records}
         for i in range(len(arms)):
@@ -629,22 +653,48 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
                     continue
                 b_cnt = sum(1 for k_id in keys if by_arm_key[(a, *k_id)]["passed"] and not by_arm_key[(b_arm, *k_id)]["passed"])
                 c_cnt = sum(1 for k_id in keys if not by_arm_key[(a, *k_id)]["passed"] and by_arm_key[(b_arm, *k_id)]["passed"])
-                p_acc = mcnemar_exact_p(b_cnt, c_cnt)
-                xs = [by_arm_key[(a, *k_id)]["seconds"] for k_id in keys]
-                ys = [by_arm_key[(b_arm, *k_id)]["seconds"] for k_id in keys]
-                p_time = paired_permutation_p(xs, ys)
-                diff_s = statistics.mean(x - y for x, y in zip(xs, ys))
-                sig = " **" if p_acc < 0.05 else ""
-                sig_end = "**" if p_acc < 0.05 else ""
+                p_acc_run = mcnemar_exact_p(b_cnt, c_cnt)
+
+                # Агрегация на уровне независимых задач (исключает псевдорепликацию при repeats > 1)
+                task_ids = sorted({tid for tid, _rep in keys})
+                a_task_acc, b_task_acc, a_task_sec, b_task_sec = [], [], [], []
+                tb_cnt = tc_cnt = 0
+                for tid in task_ids:
+                    a_vals = [1.0 if by_arm_key[(a, tid, rep)]["passed"] else 0.0 for t, rep in keys if t == tid]
+                    b_vals = [1.0 if by_arm_key[(b_arm, tid, rep)]["passed"] else 0.0 for t, rep in keys if t == tid]
+                    a_secs = [by_arm_key[(a, tid, rep)]["seconds"] for t, rep in keys if t == tid]
+                    b_secs = [by_arm_key[(b_arm, tid, rep)]["seconds"] for t, rep in keys if t == tid]
+                    am, bm = statistics.mean(a_vals), statistics.mean(b_vals)
+                    a_task_acc.append(am)
+                    b_task_acc.append(bm)
+                    a_task_sec.append(statistics.mean(a_secs))
+                    b_task_sec.append(statistics.mean(b_secs))
+                    a_maj, b_maj = (am >= 0.5), (bm >= 0.5)
+                    if a_maj and not b_maj:
+                        tb_cnt += 1
+                    elif not a_maj and b_maj:
+                        tc_cnt += 1
+
+                p_acc_task_perm = paired_permutation_p(a_task_acc, b_task_acc)
+                p_acc_task_mcn = mcnemar_exact_p(tb_cnt, tc_cnt)
+                p_time_task = paired_permutation_p(a_task_sec, b_task_sec)
+                diff_acc = statistics.mean(x - y for x, y in zip(a_task_acc, b_task_acc))
+                diff_s = statistics.mean(x - y for x, y in zip(a_task_sec, b_task_sec))
+                sig = "**" if p_acc_task_perm < 0.05 else ""
                 lines.append(
-                    f"| `{a}` vs `{b_arm}` | {len(keys)} | {b_cnt} | {c_cnt} | "
-                    f"{sig}{p_acc:.4f}{sig_end} | {diff_s:+.1f}с | {p_time:.4f} |"
+                    f"| `{a}` vs `{b_arm}` | {len(task_ids)} | {100*diff_acc:+.1f} п.п. "
+                    f"| {sig}{p_acc_task_perm:.4f}{sig} | {p_acc_task_mcn:.4f} ({tb_cnt}:{tc_cnt}) "
+                    f"| {p_acc_run:.4f} | {diff_s:+.1f}с | {p_time_task:.4f} |"
                 )
                 summary_json["pairwise"].append({
-                    "arm_a": a, "arm_b": b_arm, "n_pairs": len(keys),
-                    "a_only_pass": b_cnt, "b_only_pass": c_cnt,
-                    "mcnemar_p": round(p_acc, 6), "mean_sec_diff": round(diff_s, 2),
-                    "perm_time_p": round(p_time, 6),
+                    "arm_a": a, "arm_b": b_arm, "n_tasks": len(task_ids), "n_pairs": len(keys),
+                    "acc_diff_pp": round(100 * diff_acc, 2),
+                    "task_perm_acc_p": round(p_acc_task_perm, 6),
+                    "task_mcnemar_p": round(p_acc_task_mcn, 6),
+                    "task_majority_a_only": tb_cnt, "task_majority_b_only": tc_cnt,
+                    "run_mcnemar_p": round(p_acc_run, 6),
+                    "mean_sec_diff": round(diff_s, 2),
+                    "task_perm_time_p": round(p_time_task, 6),
                 })
 
     # По категориям
