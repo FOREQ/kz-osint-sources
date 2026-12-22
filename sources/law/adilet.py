@@ -13,8 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import re
-from pathlib import Pathquests
+import requests
 from bs4 import BeautifulSoup
 
 from zan_gov_kz import get_npa, search_npa
