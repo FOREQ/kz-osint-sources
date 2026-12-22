@@ -9,6 +9,8 @@
 - claude_sonnet_web_low : Claude Code (claude-sonnet-5-5, effort=low) только веб (без MCP)
 - claude_sonnet_mcp_med : Claude Code (claude-sonnet-5-5, effort=medium) + MCP kz-osint
 - claude_sonnet_web_med : Claude Code (claude-sonnet-5-5, effort=medium) только веб (без MCP)
+- agy_helium_mcp_low    : Antigravity CLI (Gemini Helium (Low)) + MCP kz-osint
+- agy_helium_web_low    : Antigravity CLI (Gemini Helium (Low)) только веб (без MCP)
 - grok_mcp              : Grok CLI + MCP kz-osint
 
 Статистика (только stdlib Python):
@@ -51,6 +53,10 @@ DEFAULT_CODEX_EXE = os.environ.get(
 DEFAULT_GROK_EXE = os.environ.get(
     "GROK_EXE",
     str(pathlib.Path.home() / ".grok" / "bin" / "grok.exe"),
+)
+DEFAULT_AGY_EXE = os.environ.get(
+    "AGY_EXE",
+    shutil.which("agy") or str(pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"),
 )
 
 
@@ -322,6 +328,29 @@ def grade_task(task: dict, answer: str, workdir: pathlib.Path, refs: dict) -> tu
 
 # --------------------------------------------------------------------------- запуск клиентов
 
+def _setup_agy_workspace_mcp(workdir: pathlib.Path) -> None:
+    py_venv = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    py_cmd = str(py_venv if py_venv.exists() else pathlib.Path(sys.executable))
+    agents_dir = workdir / ".agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "mcpServers": {
+            "kz-osint": {
+                "command": py_cmd,
+                "args": [str(ROOT / "mcp" / "server.py")],
+            }
+        }
+    }
+    (agents_dir / "mcp_config.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    src_skill = ROOT / "skills" / "kz-factcheck" / "SKILL.md"
+    if src_skill.exists():
+        dst_skill = agents_dir / "skills" / "kz-factcheck" / "SKILL.md"
+        dst_skill.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_skill, dst_skill)
+
+
 def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Path, timeout: int,
               out_dir: pathlib.Path) -> dict:
     t0 = time.time()
@@ -365,6 +394,21 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
         if is_mcp:
             cfg = _write_claude_mcp_config(out_dir)
             cmd.extend(["--mcp-config", str(cfg)])
+        run_cwd = str(workdir)
+        run_kw = {"stdin": subprocess.DEVNULL}
+    elif arm.startswith("agy_helium_"):
+        is_mcp = "_mcp_" in arm
+        if is_mcp:
+            _setup_agy_workspace_mcp(workdir)
+        cmd = [
+            DEFAULT_AGY_EXE,
+            "-p", task["prompt"],
+            "--model", "Gemini Helium (Low)",
+            "--output-format", "stream-json",
+            "--dangerously-skip-permissions",
+            "--no-server",
+            "--print-timeout", f"{timeout}s",
+        ]
         run_cwd = str(workdir)
         run_kw = {"stdin": subprocess.DEVNULL}
     elif arm == "grok_mcp":
@@ -448,6 +492,31 @@ def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Pat
                             cmd_calls += 1
             elif etype == "result" and ev.get("result"):
                 answer = str(ev["result"])
+    elif arm.startswith("agy_helium_"):
+        for line in raw.splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            etype = ev.get("event")
+            if etype == "step_update":
+                su = ev.get("step_update") or {}
+                if su.get("state") == "DONE" and su.get("step_type") == "tool":
+                    tname = str(su.get("tool_name") or "")
+                    tinfo = su.get("tool_info") or {}
+                    tparams = tinfo.get("parameters") or {}
+                    if tname == "call_mcp_tool":
+                        mcp_tools.append(str(tparams.get("ToolName") or "mcp"))
+                    elif tname in ("search_web", "read_url_content", "open_browser_url"):
+                        web_calls += 1
+                    elif tname == "run_command":
+                        cmd_calls += 1
+            elif etype == "result":
+                res_obj = ev.get("result") or {}
+                if res_obj.get("response"):
+                    answer = str(res_obj["response"])
     else:
         try:
             data = json.loads(raw)
@@ -612,7 +681,7 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Статистический бенчмарк kz-osint-sources")
     ap.add_argument("--arms", default="codex_mcp_low,codex_web_low",
-                    help="Список режимов через запятую (codex_mcp_low, codex_web_low, claude_sonnet_mcp_low, claude_sonnet_web_low, claude_sonnet_mcp_med, claude_sonnet_web_med, grok_mcp)")
+                    help="Режимы через запятую (codex_mcp_low, codex_web_low, claude_sonnet_mcp_low, claude_sonnet_web_low, agy_helium_mcp_low, agy_helium_web_low, grok_mcp)")
     ap.add_argument("--repeats", type=int, default=1, help="Повторов каждой задачи (для стат. значимости: 1..3)")
     ap.add_argument("--parallel-arms", action="store_true", help="Запускать разные режимы (arms) параллельно")
     ap.add_argument("--tasks", default="", help="Фильтр ID задач через запятую (по умолчанию все 20)")

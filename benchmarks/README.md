@@ -18,11 +18,11 @@
 # Базовое A/B-сравнение: Luna (low) с MCP против Luna (low) только с веб-поиском (20 пар задач)
 python benchmarks/kz_osint_bench.py --arms codex_mcp_low,codex_web_low --repeats 1
 
-# Усиленный научный прогон (3 повтора = 60 парных наблюдений на режим, параллельно)
-python benchmarks/kz_osint_bench.py --arms codex_mcp_low,codex_web_low,claude_sonnet_mcp_low,claude_sonnet_web_low --repeats 3 --parallel-arms --out benchmarks/runs/ab_60
+# Усиленный научный прогон по всем 3 платформам (3 повтора = 60 пар на режим, параллельно)
+python benchmarks/kz_osint_bench.py --arms codex_mcp_low,codex_web_low,claude_sonnet_mcp_low,claude_sonnet_web_low,agy_helium_mcp_low,agy_helium_web_low --repeats 3 --parallel-arms --out benchmarks/runs/ab_60
 
 # Сравнение с Grok CLI
-python benchmarks/kz_osint_bench.py --arms codex_mcp_low,grok_mcp,claude_sonnet_mcp_low,codex_web_low --repeats 3 --parallel-arms
+python benchmarks/kz_osint_bench.py --arms codex_mcp_low,claude_sonnet_mcp_low,agy_helium_mcp_low,grok_mcp,codex_web_low --repeats 3 --parallel-arms
 
 # Повторный расчет статистики по готовым сырым результатам
 python benchmarks/kz_osint_bench.py --analyze benchmarks/runs/ab_60/raw_results.json
