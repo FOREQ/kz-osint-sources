@@ -1,0 +1,481 @@
+﻿arm,repeat,task_id,category,passed,seconds,mcp_calls,web_calls,cmd_calls,rc,timed_out,grade_note
+grok_mcp_low,1,law_01_prikrep,law,True,32.11,0,0,0,0,False,file=72713B cyr=1.00
+agy_helium_mcp_low,1,law_01_prikrep,law,True,35.07,2,0,0,0,False,file=72713B cyr=1.00
+claude_sonnet_mcp_low,1,law_01_prikrep,law,True,43.0,5,0,1,0,False,file=72713B cyr=1.00
+agy_helium_mcp_low,1,law_02_medosmotr,law,True,21.92,2,0,0,0,False,file=436828B cyr=1.00
+claude_sonnet_mcp_low,1,law_02_medosmotr,law,True,16.17,2,0,0,0,False,file=436828B cyr=1.00
+grok_mcp_low,1,law_02_medosmotr,law,True,29.48,0,0,0,0,False,file=436828B cyr=1.00
+agy_helium_mcp_low,1,law_03_ai_law,law,True,31.78,2,0,0,0,False,checked date+status
+grok_mcp_low,1,law_03_ai_law,law,True,28.24,0,0,0,0,False,checked date+status
+codex_web_low,1,law_01_prikrep,law,True,92.3,0,2,9,0,False,file=75203B cyr=1.00
+claude_sonnet_mcp_low,1,law_03_ai_law,law,True,35.59,4,1,0,0,False,checked date+status
+claude_sonnet_mcp_low,1,comp_01_kztk_ticker,companies,True,12.16,1,0,0,0,False,checked KZTK+KZTKp
+agy_helium_mcp_low,1,comp_01_kztk_ticker,companies,True,25.32,2,0,0,0,False,checked KZTK+KZTKp
+grok_mcp_low,1,comp_01_kztk_ticker,companies,True,26.16,0,0,0,0,False,checked KZTK+KZTKp
+claude_sonnet_mcp_low,1,comp_02_halyk_kase,companies,True,13.28,2,0,0,0,False,checked HSBK
+codex_mcp_low,1,law_01_prikrep,law,True,120.92,2,0,4,0,False,file=72713B cyr=1.00
+agy_helium_mcp_low,1,comp_02_halyk_kase,companies,True,26.55,1,0,0,0,False,checked HSBK
+claude_sonnet_mcp_low,1,comp_03_dfo_kztk,companies,True,27.33,4,0,0,0,False,checked DFO report year
+grok_mcp_low,1,comp_02_halyk_kase,companies,True,33.09,0,0,0,0,False,checked HSBK
+claude_sonnet_mcp_low,1,proc_01_kztk_customer,procurement,True,12.01,1,0,0,0,False,ref=2278
+agy_helium_mcp_low,1,comp_03_dfo_kztk,companies,True,23.05,1,0,0,0,False,checked DFO report year
+claude_sonnet_mcp_low,1,proc_02_kztk_supplier_pdf,procurement,True,15.23,2,0,0,0,False,pdf=True num=True
+agy_helium_mcp_low,1,proc_01_kztk_customer,procurement,True,18.22,1,0,0,0,False,ref=2278
+grok_mcp_low,1,comp_03_dfo_kztk,companies,True,37.11,0,0,0,0,False,checked DFO report year
+claude_sonnet_mcp_low,1,proc_03_unreliable,procurement,True,12.36,1,0,0,0,False,ref=16353
+claude_sonnet_mcp_low,1,land_01_astana_addr,land,True,17.45,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_mcp_low,1,proc_02_kztk_supplier_pdf,procurement,True,29.16,2,0,0,0,False,pdf=True num=True
+codex_mcp_low,1,law_02_medosmotr,law,True,103.85,2,0,3,0,False,file=436800B cyr=1.00
+claude_sonnet_mcp_low,1,land_02_almaty_point,land,True,24.66,1,0,0,0,False,checked 20313005104
+grok_mcp_low,1,proc_01_kztk_customer,procurement,True,44.61,0,0,0,0,False,ref=2278
+agy_helium_mcp_low,1,proc_03_unreliable,procurement,True,26.24,1,0,0,0,False,ref=16353
+claude_sonnet_mcp_low,1,land_03_almaty_abaya,land,True,18.35,1,0,0,0,False,checked 20311015205
+grok_mcp_low,1,proc_02_kztk_supplier_pdf,procurement,True,20.32,0,0,0,0,False,pdf=True num=True
+agy_helium_mcp_low,1,land_01_astana_addr,land,True,32.47,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+codex_web_low,1,law_02_medosmotr,law,True,180.36,0,5,12,-1,True,file=74268B cyr=1.00
+claude_sonnet_mcp_low,1,stat_01_population,stats,True,29.56,1,0,0,0,False,ref=20646602
+grok_mcp_low,1,proc_03_unreliable,procurement,True,27.34,0,0,0,0,False,ref=16353
+codex_mcp_low,1,law_03_ai_law,law,True,58.48,2,0,0,0,False,checked date+status
+claude_sonnet_mcp_low,1,stat_02_inflation,stats,True,27.76,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+agy_helium_mcp_low,1,land_02_almaty_point,land,True,40.89,1,0,0,0,False,checked 20313005104
+codex_web_low,1,law_03_ai_law,law,True,39.64,0,2,0,0,False,checked date+status
+grok_mcp_low,1,land_01_astana_addr,land,True,34.25,0,0,0,0,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_mcp_low,1,stat_03_unemployment,stats,True,18.6,2,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+grok_mcp_low,1,land_02_almaty_point,land,True,29.8,0,0,0,0,False,checked 20313005104
+claude_sonnet_mcp_low,1,econ_01_base_rate,economy,True,25.0,1,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_web_low,1,comp_01_kztk_ticker,companies,True,40.19,0,1,0,0,False,checked KZTK+KZTKp
+agy_helium_mcp_low,1,land_03_almaty_abaya,land,True,46.18,1,0,0,0,False,checked 20311015205
+claude_sonnet_mcp_low,1,econ_02_usd_kzt,economy,True,17.71,2,0,0,0,False,ref_usd=463.77
+codex_mcp_low,1,comp_01_kztk_ticker,companies,True,83.27,3,0,1,0,False,checked KZTK+KZTKp
+codex_web_low,1,comp_02_halyk_kase,companies,True,17.6,0,1,0,0,False,checked HSBK
+grok_mcp_low,1,land_03_almaty_abaya,land,True,29.53,0,0,0,0,False,checked 20311015205
+agy_helium_mcp_low,1,stat_01_population,stats,True,22.82,1,0,0,0,False,ref=20646602
+claude_sonnet_mcp_low,1,econ_03_krisha_almaty,economy,True,18.32,2,0,0,0,False,checked plausible range
+grok_mcp_low,1,stat_01_population,stats,True,19.69,0,0,0,0,False,ref=20646602
+claude_sonnet_mcp_low,1,dom_01_egov,whois,True,16.64,2,0,0,0,False,ref_year=2007
+codex_web_low,1,comp_03_dfo_kztk,companies,True,34.82,0,2,0,0,False,checked DFO report year
+grok_mcp_low,1,stat_02_inflation,stats,True,17.35,0,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+agy_helium_mcp_low,1,stat_02_inflation,stats,True,31.57,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+claude_sonnet_mcp_low,1,dom_02_kase,whois,True,14.15,1,0,0,0,False,checked owner+registrar
+grok_mcp_low,1,stat_03_unemployment,stats,True,16.63,0,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_mcp_low,1,comp_02_halyk_kase,companies,True,64.72,2,0,1,0,False,checked HSBK
+codex_web_low,1,proc_01_kztk_customer,procurement,False,31.29,0,1,1,0,False,ref=2278
+agy_helium_mcp_low,1,stat_03_unemployment,stats,True,26.14,1,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+claude_sonnet_mcp_low,2,law_01_prikrep,law,True,26.2,3,0,1,0,False,file=72713B cyr=1.00
+grok_mcp_low,1,econ_01_base_rate,economy,True,17.24,0,0,0,0,False,ref=15.75 (14.75-16.75)
+grok_mcp_low,1,econ_02_usd_kzt,economy,True,13.64,0,0,0,0,False,ref_usd=463.77
+claude_sonnet_mcp_low,2,law_02_medosmotr,law,True,16.24,2,0,0,0,False,file=436828B cyr=1.00
+agy_helium_mcp_low,1,econ_01_base_rate,economy,True,20.81,1,0,0,0,False,ref=15.75 (14.75-16.75)
+grok_mcp_low,1,econ_03_krisha_almaty,economy,True,18.21,0,0,0,0,False,checked plausible range
+agy_helium_mcp_low,1,econ_02_usd_kzt,economy,True,17.36,1,0,0,0,False,ref_usd=463.77
+codex_mcp_low,1,comp_03_dfo_kztk,companies,True,45.94,1,0,0,0,False,checked DFO report year
+claude_sonnet_mcp_low,2,law_03_ai_law,law,True,26.69,4,0,0,0,False,checked date+status
+grok_mcp_low,1,dom_01_egov,whois,True,16.79,0,0,0,0,False,ref_year=2007
+agy_helium_mcp_low,1,econ_03_krisha_almaty,economy,True,29.6,1,0,0,0,False,checked plausible range
+claude_sonnet_mcp_low,2,comp_01_kztk_ticker,companies,True,28.78,1,0,0,0,False,checked KZTK+KZTKp
+grok_mcp_low,1,dom_02_kase,whois,True,39.43,0,0,0,0,False,checked owner+registrar
+claude_sonnet_mcp_low,2,comp_02_halyk_kase,companies,True,26.9,2,0,0,0,False,checked HSBK
+codex_mcp_low,1,proc_01_kztk_customer,procurement,True,66.28,1,0,0,0,False,ref=2278
+agy_helium_mcp_low,1,dom_01_egov,whois,True,40.96,2,0,0,0,False,ref_year=2007
+grok_mcp_low,2,law_01_prikrep,law,True,26.27,0,0,0,0,False,file=72713B cyr=1.00
+claude_sonnet_mcp_low,2,comp_03_dfo_kztk,companies,True,22.96,4,0,0,0,False,checked DFO report year
+agy_helium_mcp_low,1,dom_02_kase,whois,True,22.9,1,0,0,0,False,checked owner+registrar
+grok_mcp_low,2,law_02_medosmotr,law,True,19.84,0,0,0,0,False,file=436828B cyr=1.00
+claude_sonnet_mcp_low,2,proc_01_kztk_customer,procurement,True,17.98,1,0,0,0,False,ref=2278
+codex_mcp_low,1,proc_02_kztk_supplier_pdf,procurement,True,53.78,3,0,0,0,False,pdf=True num=True
+claude_sonnet_mcp_low,2,proc_02_kztk_supplier_pdf,procurement,True,20.81,2,0,0,0,False,pdf=True num=True
+grok_mcp_low,2,law_03_ai_law,law,True,28.99,0,0,0,0,False,checked date+status
+agy_helium_mcp_low,2,law_01_prikrep,law,True,39.4,2,0,0,0,False,file=72713B cyr=1.00
+codex_web_low,1,proc_02_kztk_supplier_pdf,procurement,False,180.38,0,2,0,-1,True,pdf=False num=False
+claude_sonnet_mcp_low,2,proc_03_unreliable,procurement,True,18.64,1,0,0,0,False,ref=16353
+grok_mcp_low,2,comp_01_kztk_ticker,companies,True,24.79,0,0,0,0,False,checked KZTK+KZTKp
+claude_sonnet_mcp_low,2,land_01_astana_addr,land,True,28.07,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_mcp_low,2,law_02_medosmotr,law,True,47.45,3,0,0,0,False,file=436828B cyr=1.00
+grok_mcp_low,2,comp_02_halyk_kase,companies,True,27.44,0,0,0,0,False,checked HSBK
+claude_sonnet_mcp_low,2,land_02_almaty_point,land,True,24.25,1,0,0,0,False,checked 20313005104
+codex_mcp_low,1,proc_03_unreliable,procurement,True,80.68,1,0,1,0,False,ref=16353
+codex_web_low,1,proc_03_unreliable,procurement,False,64.02,0,2,3,0,False,ref=16353
+claude_sonnet_mcp_low,2,land_03_almaty_abaya,land,True,16.01,1,0,0,0,False,checked 20311015205
+agy_helium_mcp_low,2,law_03_ai_law,law,True,44.02,2,0,0,0,False,checked date+status
+grok_mcp_low,2,comp_03_dfo_kztk,companies,True,43.57,0,0,0,0,False,checked DFO report year
+claude_sonnet_mcp_low,2,stat_01_population,stats,True,13.52,1,0,0,0,False,ref=20646602
+claude_sonnet_mcp_low,2,stat_02_inflation,stats,True,14.09,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,1,land_01_astana_addr,land,False,36.97,0,1,2,0,False,checked 21320072619 + 8190 + библиотека
+codex_mcp_low,1,land_01_astana_addr,land,True,40.09,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_mcp_low,2,comp_01_kztk_ticker,companies,True,27.79,2,0,0,0,False,checked KZTK+KZTKp
+grok_mcp_low,2,proc_01_kztk_customer,procurement,True,28.83,0,0,0,0,False,ref=2278
+claude_sonnet_mcp_low,2,stat_03_unemployment,stats,True,18.31,2,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_mcp_low,2,comp_02_halyk_kase,companies,True,17.99,2,0,0,0,False,checked HSBK
+grok_mcp_low,2,proc_02_kztk_supplier_pdf,procurement,True,15.39,0,0,0,0,False,pdf=True num=True
+codex_web_low,1,land_02_almaty_point,land,False,30.82,0,0,2,0,False,checked 20313005104
+claude_sonnet_mcp_low,2,econ_01_base_rate,economy,True,14.14,1,0,0,0,False,ref=15.75 (14.75-16.75)
+grok_mcp_low,2,proc_03_unreliable,procurement,True,12.42,0,0,0,0,False,ref=16353
+claude_sonnet_mcp_low,2,econ_02_usd_kzt,economy,True,14.24,2,0,0,0,False,ref_usd=463.77
+codex_web_low,1,land_03_almaty_abaya,land,False,20.87,0,0,1,0,False,checked 20311015205
+grok_mcp_low,2,land_01_astana_addr,land,True,16.84,0,0,0,0,False,checked 21320072619 + 8190 + библиотека
+codex_mcp_low,1,land_02_almaty_point,land,True,60.68,1,0,1,0,False,checked 20313005104
+claude_sonnet_mcp_low,2,econ_03_krisha_almaty,economy,True,15.0,2,0,0,0,False,checked plausible range
+agy_helium_mcp_low,2,comp_03_dfo_kztk,companies,True,37.95,3,0,0,0,False,checked DFO report year
+grok_mcp_low,2,land_02_almaty_point,land,True,16.11,0,0,0,0,False,checked 20313005104
+codex_web_low,1,stat_01_population,stats,True,26.69,0,2,0,0,False,ref=20646602
+claude_sonnet_mcp_low,2,dom_01_egov,whois,True,17.3,2,0,0,0,False,ref_year=2007
+agy_helium_mcp_low,2,proc_01_kztk_customer,procurement,True,21.67,1,0,0,0,False,ref=2278
+grok_mcp_low,2,land_03_almaty_abaya,land,True,22.93,0,0,0,0,False,checked 20311015205
+claude_sonnet_mcp_low,2,dom_02_kase,whois,True,21.05,2,0,0,0,False,checked owner+registrar
+agy_helium_mcp_low,2,proc_02_kztk_supplier_pdf,procurement,True,22.76,2,0,0,0,False,pdf=True num=True
+grok_mcp_low,2,stat_01_population,stats,True,13.67,0,0,0,0,False,ref=20646602
+codex_web_low,1,stat_02_inflation,stats,True,32.73,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_mcp_low,1,land_03_almaty_abaya,land,True,53.43,1,0,1,0,False,checked 20311015205
+claude_sonnet_mcp_low,3,law_01_prikrep,law,True,21.32,3,0,0,0,False,file=72713B cyr=1.00
+grok_mcp_low,2,stat_02_inflation,stats,True,18.88,0,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,1,stat_03_unemployment,stats,True,18.93,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_mcp_low,2,proc_03_unreliable,procurement,True,22.22,1,0,0,0,False,ref=16353
+claude_sonnet_mcp_low,3,law_02_medosmotr,law,True,20.28,2,0,0,0,False,file=436828B cyr=1.00
+codex_web_low,1,econ_01_base_rate,economy,True,21.52,0,1,0,0,False,ref=15.75 (14.75-16.75)
+agy_helium_mcp_low,2,land_01_astana_addr,land,True,18.93,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+grok_mcp_low,2,stat_03_unemployment,stats,True,22.42,0,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_mcp_low,1,stat_01_population,stats,True,44.47,2,0,0,0,False,ref=20646602
+claude_sonnet_mcp_low,3,law_03_ai_law,law,True,30.58,5,0,0,0,False,checked date+status
+grok_mcp_low,2,econ_01_base_rate,economy,True,20.59,0,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_web_low,1,econ_02_usd_kzt,economy,True,21.83,0,1,0,0,False,ref_usd=463.77
+claude_sonnet_mcp_low,3,comp_01_kztk_ticker,companies,True,13.65,1,0,0,0,False,checked KZTK+KZTKp
+grok_mcp_low,2,econ_02_usd_kzt,economy,True,13.12,0,0,0,0,False,ref_usd=463.77
+agy_helium_mcp_low,2,land_02_almaty_point,land,True,36.65,1,0,0,0,False,checked 20313005104
+codex_mcp_low,1,stat_02_inflation,stats,False,35.24,3,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,1,econ_03_krisha_almaty,economy,True,22.37,0,1,0,0,False,checked plausible range
+claude_sonnet_mcp_low,3,comp_02_halyk_kase,companies,True,12.92,2,0,0,0,False,checked HSBK
+grok_mcp_low,2,econ_03_krisha_almaty,economy,True,27.23,0,0,0,0,False,checked plausible range
+agy_helium_mcp_low,2,land_03_almaty_abaya,land,True,26.78,1,0,0,0,False,checked 20311015205
+codex_web_low,1,dom_01_egov,whois,True,20.85,0,1,0,0,False,ref_year=2007
+claude_sonnet_mcp_low,3,comp_03_dfo_kztk,companies,True,25.64,4,0,0,0,False,checked DFO report year
+grok_mcp_low,2,dom_01_egov,whois,True,14.86,0,0,0,0,False,ref_year=2007
+agy_helium_mcp_low,2,stat_01_population,stats,True,19.0,1,0,0,0,False,ref=20646602
+codex_mcp_low,1,stat_03_unemployment,stats,True,40.32,3,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+claude_sonnet_mcp_low,3,proc_01_kztk_customer,procurement,True,10.49,1,0,0,0,False,ref=2278
+grok_mcp_low,2,dom_02_kase,whois,True,13.71,0,0,0,0,False,checked owner+registrar
+claude_sonnet_mcp_low,3,proc_02_kztk_supplier_pdf,procurement,True,18.08,2,0,0,0,False,pdf=True num=True
+codex_web_low,1,dom_02_kase,whois,True,36.8,0,2,2,0,False,checked owner+registrar
+agy_helium_mcp_low,2,stat_02_inflation,stats,True,19.9,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_mcp_low,3,law_01_prikrep,law,True,17.74,0,0,0,0,False,file=72713B cyr=1.00
+claude_sonnet_mcp_low,3,proc_03_unreliable,procurement,True,11.17,1,0,0,0,False,ref=16353
+agy_helium_mcp_low,2,stat_03_unemployment,stats,True,16.09,1,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_mcp_low,1,econ_01_base_rate,economy,True,40.07,1,0,1,0,False,ref=15.75 (14.75-16.75)
+claude_sonnet_mcp_low,3,land_01_astana_addr,land,True,16.79,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+grok_mcp_low,3,law_02_medosmotr,law,True,26.31,0,0,0,3221226505,False,file=436828B cyr=1.00
+agy_helium_mcp_low,2,econ_01_base_rate,economy,True,19.78,1,0,0,0,False,ref=15.75 (14.75-16.75)
+claude_sonnet_mcp_low,3,land_02_almaty_point,land,True,12.43,1,0,0,0,False,checked 20313005104
+codex_mcp_low,1,econ_02_usd_kzt,economy,True,31.35,2,0,0,0,False,ref_usd=463.77
+claude_sonnet_mcp_low,3,land_03_almaty_abaya,land,True,13.96,1,0,0,0,False,checked 20311015205
+grok_mcp_low,3,law_03_ai_law,law,True,23.08,0,0,0,0,False,checked date+status
+agy_helium_mcp_low,2,econ_02_usd_kzt,economy,True,19.05,1,0,0,0,False,ref_usd=463.77
+claude_sonnet_mcp_low,3,stat_01_population,stats,True,24.4,1,0,0,0,False,ref=20646602
+agy_helium_mcp_low,2,econ_03_krisha_almaty,economy,True,29.61,1,0,0,0,False,checked plausible range
+grok_mcp_low,3,comp_01_kztk_ticker,companies,True,32.71,0,0,0,0,False,checked KZTK+KZTKp
+claude_sonnet_mcp_low,3,stat_02_inflation,stats,True,13.89,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_mcp_low,1,econ_03_krisha_almaty,economy,True,45.19,2,0,0,0,False,checked plausible range
+agy_helium_mcp_low,2,dom_01_egov,whois,True,21.07,1,0,0,0,False,ref_year=2007
+claude_sonnet_mcp_low,3,stat_03_unemployment,stats,True,15.67,2,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_web_low,2,law_01_prikrep,law,True,108.58,0,2,9,0,False,file=72797B cyr=1.00
+grok_mcp_low,3,comp_02_halyk_kase,companies,True,32.03,0,0,0,0,False,checked HSBK
+codex_mcp_low,1,dom_01_egov,whois,True,27.04,1,0,0,0,False,ref_year=2007
+claude_sonnet_mcp_low,3,econ_01_base_rate,economy,True,19.05,2,0,0,0,False,ref=15.75 (14.75-16.75)
+agy_helium_mcp_low,2,dom_02_kase,whois,True,20.85,1,0,0,0,False,checked owner+registrar
+claude_sonnet_mcp_low,3,econ_02_usd_kzt,economy,True,20.22,2,0,0,0,False,ref_usd=463.77
+grok_mcp_low,3,comp_03_dfo_kztk,companies,True,37.75,0,0,0,0,False,checked DFO report year
+claude_sonnet_mcp_low,3,econ_03_krisha_almaty,economy,True,13.33,2,0,0,0,False,checked plausible range
+agy_helium_mcp_low,3,law_01_prikrep,law,True,41.56,2,0,0,0,False,file=72713B cyr=1.00
+claude_sonnet_mcp_low,3,dom_01_egov,whois,True,13.08,1,0,0,0,False,ref_year=2007
+grok_mcp_low,3,proc_01_kztk_customer,procurement,True,19.75,0,0,0,0,False,ref=2278
+claude_sonnet_mcp_low,3,dom_02_kase,whois,True,15.82,2,0,0,0,False,checked owner+registrar
+agy_helium_mcp_low,3,law_02_medosmotr,law,True,22.35,2,0,0,0,False,file=436828B cyr=1.00
+grok_mcp_low,3,proc_02_kztk_supplier_pdf,procurement,True,18.33,0,0,0,0,False,pdf=True num=True
+grok_mcp_low,3,proc_03_unreliable,procurement,True,21.61,0,0,0,0,False,ref=16353
+agy_helium_mcp_low,3,law_03_ai_law,law,True,29.56,2,0,0,0,False,checked date+status
+grok_mcp_low,3,land_01_astana_addr,land,True,28.48,0,0,0,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_mcp_low,3,comp_01_kztk_ticker,companies,True,28.73,2,0,0,0,False,checked KZTK+KZTKp
+codex_mcp_low,1,dom_02_kase,whois,False,130.51,1,0,0,0,False,checked owner+registrar
+grok_mcp_low,3,land_02_almaty_point,land,True,18.67,0,0,0,0,False,checked 20313005104
+agy_helium_mcp_low,3,comp_02_halyk_kase,companies,True,23.87,1,0,0,0,False,checked HSBK
+codex_web_low,2,law_02_medosmotr,law,True,180.18,0,2,16,-1,True,file=391816B cyr=1.00
+grok_mcp_low,3,land_03_almaty_abaya,land,True,27.29,0,0,0,0,False,checked 20311015205
+codex_mcp_low,2,law_01_prikrep,law,True,48.5,2,0,0,0,False,file=72713B cyr=1.00
+grok_mcp_low,3,stat_01_population,stats,True,15.92,0,0,0,0,False,ref=20646602
+codex_web_low,2,law_03_ai_law,law,True,19.86,0,1,0,0,False,checked date+status
+agy_helium_mcp_low,3,comp_03_dfo_kztk,companies,True,38.85,2,0,2,0,False,checked DFO report year
+grok_mcp_low,3,stat_02_inflation,stats,True,14.53,0,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+agy_helium_mcp_low,3,proc_01_kztk_customer,procurement,True,19.78,1,0,0,0,False,ref=2278
+codex_web_low,2,comp_01_kztk_ticker,companies,True,30.42,0,1,2,0,False,checked KZTK+KZTKp
+grok_mcp_low,3,stat_03_unemployment,stats,True,20.5,0,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_web_low,2,comp_02_halyk_kase,companies,True,17.53,0,1,0,0,False,checked HSBK
+agy_helium_mcp_low,3,proc_02_kztk_supplier_pdf,procurement,True,24.72,2,0,0,0,False,pdf=True num=True
+grok_mcp_low,3,econ_01_base_rate,economy,True,17.56,0,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_mcp_low,2,law_02_medosmotr,law,True,68.47,2,0,2,0,False,file=436828B cyr=1.00
+agy_helium_mcp_low,3,proc_03_unreliable,procurement,True,18.63,1,0,0,0,False,ref=16353
+grok_mcp_low,3,econ_02_usd_kzt,economy,True,18.47,0,0,0,0,False,ref_usd=463.77
+agy_helium_mcp_low,3,land_01_astana_addr,land,True,19.31,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+grok_mcp_low,3,econ_03_krisha_almaty,economy,True,16.51,0,0,0,0,False,checked plausible range
+codex_mcp_low,2,law_03_ai_law,law,True,27.09,1,0,0,0,False,checked date+status
+codex_web_low,2,comp_03_dfo_kztk,companies,True,49.22,0,2,2,0,False,checked DFO report year
+grok_mcp_low,3,dom_01_egov,whois,True,18.47,0,0,0,0,False,ref_year=2007
+agy_helium_mcp_low,3,land_02_almaty_point,land,True,20.69,1,0,0,0,False,checked 20313005104
+codex_web_low,2,proc_01_kztk_customer,procurement,False,22.26,0,0,2,0,False,ref=2278
+grok_mcp_low,3,dom_02_kase,whois,True,18.39,0,0,0,0,False,checked owner+registrar
+codex_mcp_low,2,comp_01_kztk_ticker,companies,True,33.82,1,0,0,0,False,checked KZTK+KZTKp
+agy_helium_mcp_low,3,land_03_almaty_abaya,land,True,23.62,1,0,0,0,False,checked 20311015205
+codex_web_low,2,proc_02_kztk_supplier_pdf,procurement,False,38.78,0,0,2,0,False,pdf=False num=True
+agy_helium_mcp_low,3,stat_01_population,stats,True,30.07,1,0,0,0,False,ref=20646602
+codex_mcp_low,2,comp_02_halyk_kase,companies,True,42.31,1,1,0,0,False,checked HSBK
+agy_helium_mcp_low,3,stat_02_inflation,stats,True,21.44,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,2,proc_03_unreliable,procurement,False,27.01,0,0,2,0,False,ref=16353
+codex_mcp_low,2,comp_03_dfo_kztk,companies,True,30.28,1,0,0,0,False,checked DFO report year
+agy_helium_mcp_low,3,stat_03_unemployment,stats,True,15.88,1,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_web_low,2,land_01_astana_addr,land,False,21.9,0,0,1,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_mcp_low,3,econ_01_base_rate,economy,True,15.74,1,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_web_low,2,land_02_almaty_point,land,False,17.15,0,0,1,0,False,checked 20313005104
+agy_helium_mcp_low,3,econ_02_usd_kzt,economy,True,14.67,1,0,0,0,False,ref_usd=463.77
+codex_mcp_low,2,proc_01_kztk_customer,procurement,True,32.47,1,0,0,0,False,ref=2278
+agy_helium_mcp_low,3,econ_03_krisha_almaty,economy,True,16.59,1,0,0,0,False,checked plausible range
+codex_web_low,2,land_03_almaty_abaya,land,False,25.07,0,1,1,0,False,checked 20311015205
+agy_helium_mcp_low,3,dom_01_egov,whois,True,18.04,2,0,0,0,False,ref_year=2007
+codex_mcp_low,2,proc_02_kztk_supplier_pdf,procurement,True,42.31,3,0,0,0,False,pdf=True num=True
+codex_web_low,2,stat_01_population,stats,True,23.75,0,2,0,0,False,ref=20646602
+agy_helium_mcp_low,3,dom_02_kase,whois,True,18.25,2,0,0,0,False,checked owner+registrar
+codex_web_low,2,stat_02_inflation,stats,True,23.37,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,2,stat_03_unemployment,stats,True,18.78,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_web_low,2,econ_01_base_rate,economy,True,15.9,0,1,0,0,False,ref=15.75 (14.75-16.75)
+codex_web_low,2,econ_02_usd_kzt,economy,True,11.89,0,1,0,0,False,ref_usd=463.77
+codex_web_low,2,econ_03_krisha_almaty,economy,True,20.7,0,1,1,0,False,checked plausible range
+codex_mcp_low,2,proc_03_unreliable,procurement,True,101.19,1,0,0,0,False,ref=16353
+codex_web_low,2,dom_01_egov,whois,True,22.48,0,2,0,0,False,ref_year=2007
+codex_mcp_low,2,land_01_astana_addr,land,True,23.63,1,0,0,0,False,checked 21320072619 + 8190 + библиотека
+codex_web_low,2,dom_02_kase,whois,True,28.96,0,2,2,0,False,checked owner+registrar
+codex_mcp_low,2,land_02_almaty_point,land,True,57.77,1,0,2,0,False,checked 20313005104
+codex_mcp_low,2,land_03_almaty_abaya,land,False,16.39,0,0,0,0,False,checked 20311015205
+codex_mcp_low,2,stat_01_population,stats,True,33.18,2,0,0,0,False,ref=20646602
+codex_web_low,3,law_01_prikrep,law,True,143.66,0,3,16,0,False,file=73835B cyr=1.00
+codex_mcp_low,2,stat_02_inflation,stats,False,108.85,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_mcp_low,2,stat_03_unemployment,stats,True,21.68,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_web_low,3,law_02_medosmotr,law,True,87.82,0,2,8,0,False,file=393780B cyr=1.00
+codex_mcp_low,2,econ_01_base_rate,economy,True,22.5,1,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_web_low,3,law_03_ai_law,law,True,21.11,0,2,0,0,False,checked date+status
+codex_mcp_low,2,econ_02_usd_kzt,economy,True,25.55,2,0,0,0,False,ref_usd=463.77
+codex_web_low,3,comp_01_kztk_ticker,companies,True,18.46,0,1,0,0,False,checked KZTK+KZTKp
+codex_web_low,3,comp_02_halyk_kase,companies,True,20.62,0,1,0,0,False,checked HSBK
+codex_mcp_low,2,econ_03_krisha_almaty,economy,True,31.37,2,0,0,0,False,checked plausible range
+codex_web_low,3,comp_03_dfo_kztk,companies,True,26.84,0,3,0,0,False,checked DFO report year
+codex_mcp_low,2,dom_01_egov,whois,True,28.51,1,0,0,0,False,ref_year=2007
+codex_web_low,3,proc_01_kztk_customer,procurement,False,29.14,0,3,0,0,False,ref=2278
+codex_mcp_low,2,dom_02_kase,whois,True,24.77,1,0,0,0,False,checked owner+registrar
+codex_web_low,3,proc_02_kztk_supplier_pdf,procurement,True,45.53,0,4,2,0,False,pdf=True num=True
+codex_web_low,3,proc_03_unreliable,procurement,False,22.66,0,2,0,0,False,ref=16353
+codex_mcp_low,3,law_01_prikrep,law,True,78.41,4,0,4,0,False,file=72713B cyr=1.00
+codex_web_low,3,land_01_astana_addr,land,False,20.23,0,0,1,0,False,checked 21320072619 + 8190 + библиотека
+codex_web_low,3,land_02_almaty_point,land,False,12.44,0,0,0,0,False,checked 20313005104
+codex_web_low,3,land_03_almaty_abaya,land,False,20.86,0,0,2,0,False,checked 20311015205
+codex_web_low,3,stat_01_population,stats,False,29.64,0,3,0,0,False,ref=20646602
+codex_mcp_low,3,law_02_medosmotr,law,True,71.25,4,0,3,0,False,file=436828B cyr=1.00
+codex_mcp_low,3,law_03_ai_law,law,True,19.15,1,0,0,0,False,checked date+status
+codex_web_low,3,stat_02_inflation,stats,True,24.35,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_web_low,3,stat_03_unemployment,stats,True,22.84,0,3,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_mcp_low,3,comp_01_kztk_ticker,companies,True,29.82,2,0,0,0,False,checked KZTK+KZTKp
+codex_web_low,3,econ_01_base_rate,economy,True,15.83,0,1,0,0,False,ref=15.75 (14.75-16.75)
+codex_mcp_low,3,comp_02_halyk_kase,companies,True,24.56,1,0,0,0,False,checked HSBK
+codex_web_low,3,econ_02_usd_kzt,economy,True,14.05,0,1,0,0,False,ref_usd=463.77
+codex_web_low,3,econ_03_krisha_almaty,economy,False,11.41,0,0,1,0,False,checked plausible range
+codex_web_low,3,dom_01_egov,whois,True,14.62,0,1,0,0,False,ref_year=2007
+codex_mcp_low,3,comp_03_dfo_kztk,companies,True,36.82,4,0,0,0,False,checked DFO report year
+codex_web_low,3,dom_02_kase,whois,True,20.69,0,1,0,0,False,checked owner+registrar
+codex_mcp_low,3,proc_01_kztk_customer,procurement,True,22.63,1,0,0,0,False,ref=2278
+codex_mcp_low,3,proc_02_kztk_supplier_pdf,procurement,True,30.43,3,0,0,0,False,pdf=True num=True
+codex_mcp_low,3,proc_03_unreliable,procurement,True,19.04,1,0,0,0,False,ref=16353
+codex_mcp_low,3,land_01_astana_addr,land,True,35.03,2,0,1,0,False,checked 21320072619 + 8190 + библиотека
+codex_mcp_low,3,land_02_almaty_point,land,True,19.64,1,0,0,0,False,checked 20313005104
+codex_mcp_low,3,land_03_almaty_abaya,land,True,19.04,1,0,0,0,False,checked 20311015205
+codex_mcp_low,3,stat_01_population,stats,True,23.12,1,0,0,0,False,ref=20646602
+codex_mcp_low,3,stat_02_inflation,stats,False,18.41,1,0,0,0,False,"ref=9.2, top=северо-казахстанская"
+codex_mcp_low,3,stat_03_unemployment,stats,True,49.36,4,0,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+codex_mcp_low,3,econ_01_base_rate,economy,True,19.02,1,0,0,0,False,ref=15.75 (14.75-16.75)
+codex_mcp_low,3,econ_02_usd_kzt,economy,False,19.35,1,0,0,0,False,ref_usd=463.77
+codex_mcp_low,3,econ_03_krisha_almaty,economy,True,24.54,2,0,0,0,False,checked plausible range
+codex_mcp_low,3,dom_01_egov,whois,True,17.01,1,0,0,0,False,ref_year=2007
+codex_mcp_low,3,dom_02_kase,whois,True,21.57,1,0,0,0,False,checked owner+registrar
+agy_helium_web_low,1,law_01_prikrep,law,True,48.86,0,3,6,0,False,file=72546B cyr=1.00
+claude_sonnet_web_low,1,law_01_prikrep,law,False,64.77,0,3,6,0,False,prikrep.txt missing/small (0B)
+grok_web_low,1,law_01_prikrep,law,True,82.85,0,7,8,0,False,file=73950B cyr=1.00
+agy_helium_web_low,1,law_02_medosmotr,law,False,55.96,0,6,4,0,False,medosmotr.txt missing/small (0B)
+agy_helium_web_low,1,law_03_ai_law,law,True,11.89,0,3,0,0,False,checked date+status
+claude_sonnet_web_low,1,law_02_medosmotr,law,False,55.16,0,1,11,0,False,medosmotr.txt missing/small (0B)
+grok_web_low,1,law_02_medosmotr,law,False,44.36,0,5,11,1,False,medosmotr.txt missing/small (0B)
+agy_helium_web_low,1,comp_01_kztk_ticker,companies,True,11.49,0,1,0,0,False,checked KZTK+KZTKp
+claude_sonnet_web_low,1,law_03_ai_law,law,True,13.32,0,1,0,0,False,checked date+status
+claude_sonnet_web_low,1,comp_01_kztk_ticker,companies,True,3.56,0,0,0,0,False,checked KZTK+KZTKp
+agy_helium_web_low,1,comp_02_halyk_kase,companies,True,9.38,0,2,0,0,False,checked HSBK
+grok_web_low,1,law_03_ai_law,law,True,14.17,0,3,0,0,False,checked date+status
+agy_helium_web_low,1,comp_03_dfo_kztk,companies,True,9.78,0,2,0,0,False,checked DFO report year
+grok_web_low,1,comp_01_kztk_ticker,companies,True,7.09,0,2,0,0,False,checked KZTK+KZTKp
+claude_sonnet_web_low,1,comp_02_halyk_kase,companies,True,14.04,0,1,0,0,False,checked HSBK
+grok_web_low,1,comp_02_halyk_kase,companies,True,8.64,0,2,0,0,False,checked HSBK
+claude_sonnet_web_low,1,comp_03_dfo_kztk,companies,False,12.58,0,1,0,0,False,checked DFO report year
+agy_helium_web_low,1,proc_01_kztk_customer,procurement,False,32.42,0,4,2,0,False,ref=2278
+grok_web_low,1,comp_03_dfo_kztk,companies,True,29.44,0,14,0,0,False,checked DFO report year
+claude_sonnet_web_low,1,proc_01_kztk_customer,procurement,False,68.54,0,0,12,0,False,ref=2278
+agy_helium_web_low,1,proc_02_kztk_supplier_pdf,procurement,True,52.37,0,1,7,0,False,pdf=True num=True
+grok_web_low,1,proc_01_kztk_customer,procurement,False,62.54,0,14,7,1,False,ref=2278
+agy_helium_web_low,1,proc_03_unreliable,procurement,False,22.11,0,3,0,0,False,ref=16353
+agy_helium_web_low,1,land_01_astana_addr,land,False,15.4,0,4,0,0,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,1,proc_02_kztk_supplier_pdf,procurement,True,56.24,0,0,15,0,False,pdf=True num=True
+agy_helium_web_low,1,land_02_almaty_point,land,False,25.86,0,6,1,0,False,checked 20313005104
+claude_sonnet_web_low,1,proc_03_unreliable,procurement,False,14.02,0,1,0,0,False,ref=16353
+agy_helium_web_low,1,land_03_almaty_abaya,land,False,16.33,0,5,0,0,False,checked 20311015205
+claude_sonnet_web_low,1,land_01_astana_addr,land,False,14.03,0,1,0,0,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,1,land_02_almaty_point,land,False,7.75,0,0,0,0,False,checked 20313005104
+agy_helium_web_low,1,stat_01_population,stats,True,15.3,0,4,0,0,False,ref=20646602
+agy_helium_web_low,1,stat_02_inflation,stats,True,9.99,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+claude_sonnet_web_low,1,land_03_almaty_abaya,land,False,15.3,0,1,0,0,False,checked 20311015205
+agy_helium_web_low,1,stat_03_unemployment,stats,True,9.91,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_web_low,1,econ_01_base_rate,economy,True,9.47,0,1,0,0,False,ref=15.75 (14.75-16.75)
+grok_web_low,1,proc_02_kztk_supplier_pdf,procurement,False,108.91,0,13,9,1,False,pdf=False num=False
+claude_sonnet_web_low,1,stat_01_population,stats,True,19.09,0,1,0,0,False,ref=20646602
+agy_helium_web_low,1,econ_02_usd_kzt,economy,True,8.8,0,2,0,0,False,ref_usd=463.77
+claude_sonnet_web_low,1,stat_02_inflation,stats,True,14.21,0,1,0,0,False,"ref=9.2, top=северо-казахстанская"
+agy_helium_web_low,1,econ_03_krisha_almaty,economy,True,12.02,0,2,0,0,False,checked plausible range
+claude_sonnet_web_low,1,stat_03_unemployment,stats,True,13.95,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_web_low,1,dom_01_egov,whois,True,9.3,0,1,1,0,False,ref_year=2007
+agy_helium_web_low,1,dom_02_kase,whois,True,12.52,0,1,1,0,False,checked owner+registrar
+claude_sonnet_web_low,1,econ_01_base_rate,economy,True,13.85,0,1,0,0,False,ref=15.75 (14.75-16.75)
+claude_sonnet_web_low,1,econ_02_usd_kzt,economy,True,5.93,0,0,1,0,False,ref_usd=463.77
+grok_web_low,1,proc_03_unreliable,procurement,False,62.54,0,5,12,1,False,ref=16353
+claude_sonnet_web_low,1,econ_03_krisha_almaty,economy,False,17.17,0,1,0,0,False,checked plausible range
+claude_sonnet_web_low,1,dom_01_egov,whois,True,7.58,0,0,2,0,False,ref_year=2007
+claude_sonnet_web_low,1,dom_02_kase,whois,True,9.65,0,0,2,0,False,checked owner+registrar
+agy_helium_web_low,2,law_01_prikrep,law,False,57.59,0,5,5,0,False,prikrep.txt missing/small (0B)
+grok_web_low,1,land_01_astana_addr,land,False,60.19,0,17,6,1,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,2,law_01_prikrep,law,True,44.75,0,1,10,0,False,file=74203B cyr=1.00
+claude_sonnet_web_low,2,law_02_medosmotr,law,True,30.32,0,1,5,0,False,file=376408B cyr=1.00
+claude_sonnet_web_low,2,law_03_ai_law,law,True,13.87,0,1,0,0,False,checked date+status
+claude_sonnet_web_low,2,comp_01_kztk_ticker,companies,True,3.79,0,0,0,0,False,checked KZTK+KZTKp
+grok_web_low,1,land_02_almaty_point,land,False,56.81,0,6,7,1,False,checked 20313005104
+claude_sonnet_web_low,2,comp_02_halyk_kase,companies,True,12.61,0,1,0,0,False,checked HSBK
+claude_sonnet_web_low,2,comp_03_dfo_kztk,companies,False,12.5,0,1,0,0,False,checked DFO report year
+claude_sonnet_web_low,2,proc_01_kztk_customer,procurement,False,16.53,0,1,0,0,False,ref=2278
+agy_helium_web_low,2,law_02_medosmotr,law,False,124.64,0,4,20,0,False,medosmotr.txt missing/small (3455B)
+agy_helium_web_low,2,law_03_ai_law,law,True,7.66,0,2,0,0,False,checked date+status
+agy_helium_web_low,2,comp_01_kztk_ticker,companies,True,8.42,0,1,0,0,False,checked KZTK+KZTKp
+agy_helium_web_low,2,comp_02_halyk_kase,companies,True,9.1,0,1,0,0,False,checked HSBK
+claude_sonnet_web_low,2,proc_02_kztk_supplier_pdf,procurement,False,34.66,0,1,6,0,False,pdf=True num=False
+agy_helium_web_low,2,comp_03_dfo_kztk,companies,True,10.62,0,3,0,0,False,checked DFO report year
+grok_web_low,1,land_03_almaty_abaya,land,False,86.0,0,20,6,1,False,checked 20311015205
+claude_sonnet_web_low,2,proc_03_unreliable,procurement,True,15.48,0,1,0,0,False,ref=16353
+grok_web_low,1,stat_01_population,stats,True,12.34,0,4,0,0,False,ref=20646602
+claude_sonnet_web_low,2,land_01_astana_addr,land,False,12.98,0,1,0,0,False,checked 21320072619 + 8190 + библиотека
+grok_web_low,1,stat_02_inflation,stats,True,10.3,0,5,0,0,False,"ref=9.2, top=северо-казахстанская"
+claude_sonnet_web_low,2,land_02_almaty_point,land,False,8.07,0,0,0,0,False,checked 20313005104
+agy_helium_web_low,2,proc_01_kztk_customer,procurement,False,33.64,0,6,3,0,False,ref=2278
+grok_web_low,1,stat_03_unemployment,stats,True,8.19,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+claude_sonnet_web_low,2,land_03_almaty_abaya,land,False,13.78,0,1,0,0,False,checked 20311015205
+grok_web_low,1,econ_01_base_rate,economy,True,6.08,0,2,0,0,False,ref=15.75 (14.75-16.75)
+grok_web_low,1,econ_02_usd_kzt,economy,True,5.4,0,2,0,0,False,ref_usd=463.77
+grok_web_low,1,econ_03_krisha_almaty,economy,True,11.64,0,5,0,0,False,checked plausible range
+claude_sonnet_web_low,2,stat_01_population,stats,False,18.06,0,1,0,0,False,ref=20646602
+grok_web_low,1,dom_01_egov,whois,True,6.33,0,2,0,0,False,ref_year=2007
+claude_sonnet_web_low,2,stat_02_inflation,stats,True,13.43,0,1,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_web_low,1,dom_02_kase,whois,True,9.91,0,4,0,0,False,checked owner+registrar
+agy_helium_web_low,2,proc_02_kztk_supplier_pdf,procurement,True,45.7,0,3,6,0,False,pdf=True num=True
+claude_sonnet_web_low,2,stat_03_unemployment,stats,True,11.76,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+claude_sonnet_web_low,2,econ_01_base_rate,economy,True,14.99,0,1,0,0,False,ref=15.75 (14.75-16.75)
+agy_helium_web_low,2,proc_03_unreliable,procurement,False,24.45,0,3,2,0,False,ref=16353
+claude_sonnet_web_low,2,econ_02_usd_kzt,economy,True,5.44,0,0,1,0,False,ref_usd=463.77
+agy_helium_web_low,2,land_01_astana_addr,land,False,20.04,0,4,0,0,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,2,econ_03_krisha_almaty,economy,True,17.56,0,1,0,0,False,checked plausible range
+grok_web_low,2,law_01_prikrep,law,True,47.96,0,5,10,0,False,file=73496B cyr=1.00
+claude_sonnet_web_low,2,dom_01_egov,whois,True,8.28,0,0,2,0,False,ref_year=2007
+claude_sonnet_web_low,2,dom_02_kase,whois,True,9.12,0,0,2,0,False,checked owner+registrar
+agy_helium_web_low,2,land_02_almaty_point,land,False,21.45,0,5,1,0,False,checked 20313005104
+agy_helium_web_low,2,land_03_almaty_abaya,land,False,16.9,0,6,0,0,False,checked 20311015205
+grok_web_low,2,law_02_medosmotr,law,False,42.01,0,4,7,1,False,medosmotr.txt missing/small (0B)
+claude_sonnet_web_low,3,law_01_prikrep,law,True,32.42,0,1,6,0,False,file=81400B cyr=1.00
+agy_helium_web_low,2,stat_01_population,stats,True,12.07,0,2,0,0,False,ref=20646602
+grok_web_low,2,law_03_ai_law,law,True,9.89,0,4,0,0,False,checked date+status
+grok_web_low,2,comp_01_kztk_ticker,companies,True,7.71,0,2,0,0,False,checked KZTK+KZTKp
+agy_helium_web_low,2,stat_02_inflation,stats,True,12.62,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_web_low,2,comp_02_halyk_kase,companies,True,5.61,0,2,0,0,False,checked HSBK
+agy_helium_web_low,2,stat_03_unemployment,stats,True,9.48,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_web_low,2,econ_01_base_rate,economy,True,9.68,0,2,0,0,False,ref=15.75 (14.75-16.75)
+agy_helium_web_low,2,econ_02_usd_kzt,economy,True,8.2,0,2,0,0,False,ref_usd=463.77
+claude_sonnet_web_low,3,law_02_medosmotr,law,True,44.28,0,1,9,0,False,file=346397B cyr=1.00
+agy_helium_web_low,2,econ_03_krisha_almaty,economy,True,11.24,0,2,0,0,False,checked plausible range
+claude_sonnet_web_low,3,law_03_ai_law,law,True,12.99,0,1,0,0,False,checked date+status
+claude_sonnet_web_low,3,comp_01_kztk_ticker,companies,True,3.67,0,0,0,0,False,checked KZTK+KZTKp
+agy_helium_web_low,2,dom_01_egov,whois,True,12.51,0,1,0,0,False,ref_year=2007
+agy_helium_web_low,2,dom_02_kase,whois,True,9.09,0,1,1,0,False,checked owner+registrar
+grok_web_low,2,comp_03_dfo_kztk,companies,False,57.45,0,15,8,1,False,checked DFO report year
+claude_sonnet_web_low,3,comp_02_halyk_kase,companies,True,14.64,0,1,0,0,False,checked HSBK
+claude_sonnet_web_low,3,comp_03_dfo_kztk,companies,True,13.22,0,1,0,0,False,checked DFO report year
+claude_sonnet_web_low,3,proc_01_kztk_customer,procurement,False,15.89,0,1,1,0,False,ref=2278
+agy_helium_web_low,3,law_01_prikrep,law,True,39.65,0,2,7,0,False,file=72586B cyr=1.00
+grok_web_low,2,proc_01_kztk_customer,procurement,False,67.71,0,20,4,1,False,ref=2278
+agy_helium_web_low,3,law_02_medosmotr,law,True,40.44,0,1,6,0,False,file=402439B cyr=1.00
+claude_sonnet_web_low,3,proc_02_kztk_supplier_pdf,procurement,True,57.69,0,0,15,0,False,pdf=True num=True
+agy_helium_web_low,3,law_03_ai_law,law,True,10.35,0,2,0,0,False,checked date+status
+agy_helium_web_low,3,comp_01_kztk_ticker,companies,True,8.74,0,1,0,0,False,checked KZTK+KZTKp
+claude_sonnet_web_low,3,proc_03_unreliable,procurement,False,16.61,0,1,0,0,False,ref=16353
+agy_helium_web_low,3,comp_02_halyk_kase,companies,True,9.0,0,2,0,0,False,checked HSBK
+grok_web_low,2,proc_02_kztk_supplier_pdf,procurement,True,50.54,0,11,5,0,False,pdf=True num=True
+claude_sonnet_web_low,3,land_01_astana_addr,land,False,14.72,0,1,0,0,False,checked 21320072619 + 8190 + библиотека
+agy_helium_web_low,3,comp_03_dfo_kztk,companies,True,18.2,0,2,0,0,False,checked DFO report year
+claude_sonnet_web_low,3,land_02_almaty_point,land,False,7.39,0,0,0,0,False,checked 20313005104
+claude_sonnet_web_low,3,land_03_almaty_abaya,land,False,15.01,0,1,0,0,False,checked 20311015205
+agy_helium_web_low,3,proc_01_kztk_customer,procurement,False,19.91,0,2,3,0,False,ref=2278
+claude_sonnet_web_low,3,stat_01_population,stats,True,15.36,0,1,0,0,False,ref=20646602
+grok_web_low,2,proc_03_unreliable,procurement,False,54.49,0,6,11,1,False,ref=16353
+claude_sonnet_web_low,3,stat_02_inflation,stats,True,16.3,0,1,0,0,False,"ref=9.2, top=северо-казахстанская"
+agy_helium_web_low,3,proc_02_kztk_supplier_pdf,procurement,True,42.63,0,3,7,0,False,pdf=True num=True
+claude_sonnet_web_low,3,stat_03_unemployment,stats,True,14.47,0,1,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+claude_sonnet_web_low,3,econ_01_base_rate,economy,True,16.82,0,1,0,0,False,ref=15.75 (14.75-16.75)
+claude_sonnet_web_low,3,econ_02_usd_kzt,economy,True,9.54,0,0,3,0,False,ref_usd=463.77
+agy_helium_web_low,3,proc_03_unreliable,procurement,False,27.95,0,2,3,0,False,ref=16353
+grok_web_low,2,land_01_astana_addr,land,False,49.61,0,8,7,1,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,3,econ_03_krisha_almaty,economy,False,16.39,0,1,0,0,False,checked plausible range
+agy_helium_web_low,3,land_01_astana_addr,land,False,16.46,0,5,0,0,False,checked 21320072619 + 8190 + библиотека
+claude_sonnet_web_low,3,dom_01_egov,whois,True,10.51,0,0,2,0,False,ref_year=2007
+agy_helium_web_low,3,land_02_almaty_point,land,False,17.86,0,6,0,0,False,checked 20313005104
+claude_sonnet_web_low,3,dom_02_kase,whois,True,9.51,0,0,2,0,False,checked owner+registrar
+agy_helium_web_low,3,land_03_almaty_abaya,land,False,11.02,0,3,0,0,False,checked 20311015205
+agy_helium_web_low,3,stat_01_population,stats,True,9.66,0,2,0,0,False,ref=20646602
+agy_helium_web_low,3,stat_02_inflation,stats,True,9.67,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_web_low,2,land_02_almaty_point,land,False,63.34,0,11,10,1,False,checked 20313005104
+agy_helium_web_low,3,stat_03_unemployment,stats,True,10.18,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+agy_helium_web_low,3,econ_01_base_rate,economy,True,18.74,0,2,0,0,False,ref=15.75 (14.75-16.75)
+agy_helium_web_low,3,econ_02_usd_kzt,economy,True,8.56,0,1,0,0,False,ref_usd=463.77
+agy_helium_web_low,3,econ_03_krisha_almaty,economy,True,11.14,0,2,0,0,False,checked plausible range
+agy_helium_web_low,3,dom_01_egov,whois,True,10.13,0,1,1,0,False,ref_year=2007
+grok_web_low,2,land_03_almaty_abaya,land,False,55.89,0,16,6,1,False,checked 20311015205
+grok_web_low,2,stat_01_population,stats,True,7.63,0,2,0,0,False,ref=20646602
+agy_helium_web_low,3,dom_02_kase,whois,True,14.05,0,1,1,0,False,checked owner+registrar
+grok_web_low,2,stat_02_inflation,stats,True,13.37,0,4,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_web_low,2,stat_03_unemployment,stats,True,14.88,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+grok_web_low,2,econ_01_base_rate,economy,True,6.27,0,2,0,0,False,ref=15.75 (14.75-16.75)
+grok_web_low,2,econ_02_usd_kzt,economy,True,5.87,0,2,0,0,False,ref_usd=463.77
+grok_web_low,2,econ_03_krisha_almaty,economy,True,11.22,0,5,0,0,False,checked plausible range
+grok_web_low,2,dom_01_egov,whois,True,6.56,0,2,0,0,False,ref_year=2007
+grok_web_low,2,dom_02_kase,whois,True,12.65,0,4,1,0,False,checked owner+registrar
+grok_web_low,3,law_01_prikrep,law,False,40.29,0,4,10,1,False,prikrep.txt missing/small (0B)
+grok_web_low,3,law_02_medosmotr,law,False,43.13,0,4,10,1,False,medosmotr.txt missing/small (0B)
+grok_web_low,3,law_03_ai_law,law,True,17.39,0,4,0,0,False,checked date+status
+grok_web_low,3,comp_01_kztk_ticker,companies,True,6.1,0,2,0,0,False,checked KZTK+KZTKp
+grok_web_low,3,comp_02_halyk_kase,companies,True,7.59,0,2,0,0,False,checked HSBK
+grok_web_low,3,comp_03_dfo_kztk,companies,True,16.61,0,8,0,0,False,checked DFO report year
+grok_web_low,3,proc_01_kztk_customer,procurement,False,76.38,0,12,8,1,False,ref=2278
+grok_web_low,3,proc_02_kztk_supplier_pdf,procurement,False,101.27,0,8,6,1,False,pdf=False num=False
+grok_web_low,3,proc_03_unreliable,procurement,False,51.36,0,7,11,1,False,ref=16353
+grok_web_low,3,land_01_astana_addr,land,False,44.82,0,11,9,1,False,checked 21320072619 + 8190 + библиотека
+grok_web_low,3,land_02_almaty_point,land,False,56.14,0,9,12,1,False,checked 20313005104
+grok_web_low,3,land_03_almaty_abaya,land,False,48.65,0,10,9,1,False,checked 20311015205
+grok_web_low,3,stat_01_population,stats,True,25.67,0,6,0,0,False,ref=20646602
+grok_web_low,3,stat_02_inflation,stats,True,7.53,0,2,0,0,False,"ref=9.2, top=северо-казахстанская"
+grok_web_low,3,stat_03_unemployment,stats,True,7.85,0,2,0,0,False,"ref=4.5, astana=4.2, almaty=4.5"
+grok_web_low,3,econ_01_base_rate,economy,True,6.65,0,2,0,0,False,ref=15.75 (14.75-16.75)
+grok_web_low,3,econ_02_usd_kzt,economy,True,5.73,0,2,0,0,False,ref_usd=463.77
+grok_web_low,3,econ_03_krisha_almaty,economy,True,13.13,0,6,0,0,False,checked plausible range
+grok_web_low,3,dom_01_egov,whois,True,15.42,0,2,2,0,False,ref_year=2007
+grok_web_low,3,dom_02_kase,whois,True,6.15,0,2,0,0,False,checked owner+registrar
