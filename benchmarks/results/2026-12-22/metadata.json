@@ -1,0 +1,72 @@
+{
+  "benchmark_date": "2026-12-22",
+  "references_fetched_at": "2026-12-22 15:31:40",
+  "timezone": "UTC+5 (Kazakhstan IP)",
+  "os": "Windows 11",
+  "python": "3.14.6",
+  "repo": "https://github.com/FOREQ/kz-osint-sources",
+  "benchmark_code_commit": "cb0c5ff",
+  "design": {
+    "n_models": 4,
+    "n_arms": 8,
+    "n_tasks": 20,
+    "n_domains": 7,
+    "repeats": 3,
+    "total_runs": 480
+  },
+  "clients": {
+    "claude_sonnet_mcp_low": {
+      "cli": "Claude Code 2.1.354",
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "mcp": "kz-osint --compact (26 tools)"
+    },
+    "claude_sonnet_web_low": {
+      "cli": "Claude Code 2.1.354",
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "isolation": "temp dir outside repo, --strict-mcp-config, --disable-slash-commands, --setting-sources \"\""
+    },
+    "grok_mcp_low": {
+      "cli": "grok 1.0.116",
+      "model": "Grok 4.6",
+      "effort": "low",
+      "mcp": "kz-osint"
+    },
+    "grok_web_low": {
+      "cli": "grok 1.0.116",
+      "model": "Grok 4.6",
+      "effort": "low",
+      "isolation": "temp dir outside repo, isolated HOME without config.toml/skills"
+    },
+    "agy_helium_mcp_low": {
+      "cli": "agy 1.6.2",
+      "model": "Gemini Helium (Low)",
+      "effort": "low",
+      "mcp": "kz-osint"
+    },
+    "agy_helium_web_low": {
+      "cli": "agy 1.6.2",
+      "model": "Gemini Helium (Low)",
+      "effort": "low",
+      "isolation": "temp dir outside repo, --disable-slash-commands"
+    },
+    "codex_mcp_low": {
+      "cli": "codex-cli 0.167.0-alpha.4.1",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "mcp": "kz-osint --compact (26 tools)"
+    },
+    "codex_web_low": {
+      "cli": "codex-cli 0.167.0-alpha.4.1",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "isolation": "temp dir outside repo, --ignore-user-config"
+    }
+  },
+  "contamination_audit": {
+    "web_logs_audited": 240,
+    "contaminated_web_passes": 0,
+    "note": "Initial run detected local repo/skill leakage in 3 web arms; those 3 arms (180 runs) were re-executed in strict isolation against the same references.json snapshot."
+  }
+}

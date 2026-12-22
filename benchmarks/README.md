@@ -27,7 +27,7 @@ python benchmarks/kz_osint_bench.py --analyze benchmarks/runs/ab_60/raw_results.
 
 ## Опубликованные результаты
 
-- **2026-12-22 (480 прогонов: 4 семейства моделей x 2 режима x 20 задач x 3 повтора):** [отчет `report.md`](results/2026-12-22/report.md) | [JSON](results/2026-12-22/report.json) | [CSV](results/2026-12-22/results.csv)
+- **2026-12-22 (480 прогонов: 4 семейства моделей x 2 режима x 20 задач x 3 повтора):** [отчет `report.md`](results/2026-12-22/report.md) | [JSON](results/2026-12-22/report.json) | [CSV](results/2026-12-22/results.csv) | [эталоны](results/2026-12-22/references.json) | [версии CLI](results/2026-12-22/metadata.json)
   - Сводно по 4 моделям (`low`): **MCP `kz-osint` 234/240 (97.5%)** против **веб-поиска 159/240 (66.2%)** (+31.2 п.п., кластерный перестановочный тест на уровне 20 задач `p = 0.0034`).
   - На кадастре ЕГКН (`land`): **97.2% против 0.0%**; на госзакупках (`procurement`): **100.0% против 22.2%**; на скачивании НПА (`law`): **100.0% против 75.0%**.
 
