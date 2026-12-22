@@ -100,8 +100,9 @@ SOURCES: list[Source] = [
     # Закупки
     Source("procurement", "zakup_gov_kz", "zakup", "https://zakup.gov.kz", "Единая платформа закупок",
            ("search_lots", "get_lot", "search_announcements", "get_announcement", "search_plan_items",
-            "search_organizations", "list_unreliable_suppliers", "list_contracts", "dict_values"),
-           "Тексты договоров на сайте открываются только через браузер."),
+            "search_organizations", "list_unreliable_suppliers", "list_contracts",
+            "search_contracts", "get_contract", "dict_values"),
+           "Для договоров организации используйте zakup_search_contracts (по БИН или названию) и zakup_get_contract (карточка и ссылки на PDF)."),
     # Право
     Source("law", "zan_gov_kz", "zan", "https://zan.gov.kz", "Эталонный контрольный банк НПА",
            ("search_npa", "get_npa", "get_npa_full_text")),
