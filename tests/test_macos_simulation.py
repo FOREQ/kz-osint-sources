@@ -333,6 +333,69 @@ class MacOSSimulationTests(unittest.TestCase):
                 if stream is not None:
                     stream.close()
 
+    def test_mcp_stdio_minimal_mode_2_tools(self) -> None:
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "mcp" / "server.py"), "--minimal"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                           "clientInfo": {"name": "minimal-test", "version": "1.0"}},
+            }) + "\n")
+            proc.stdin.flush()
+            self.assertEqual(json.loads(proc.stdout.readline()).get("id"), 1)
+
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+            proc.stdin.flush()
+            resp2 = json.loads(proc.stdout.readline())
+            tools = resp2["result"]["tools"]
+            self.assertEqual([t["name"] for t in tools], ["kz_catalog", "kz_call"])
+            schema_chars = len(json.dumps(tools, ensure_ascii=False))
+            self.assertLess(schema_chars, 2500, f"Minimal schema too large: {schema_chars} chars")
+
+            # Проверяем kz_catalog(source="zan")
+            proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "kz_catalog", "arguments": {"source": "zan"}},
+            }) + "\n")
+            proc.stdin.flush()
+            resp3 = json.loads(proc.stdout.readline())
+            self.assertFalse(resp3["result"].get("isError"))
+            self.assertIn("zan_find_npa", json.dumps(resp3["result"], ensure_ascii=False))
+
+            # Проверяем живой офлайн-вызов через kz_call (включая бытовой запрос)
+            proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {
+                    "name": "kz_call",
+                    "arguments": {
+                        "tool": "zan_find_npa",
+                        "params": {"query": "прикрепление к поликлинике", "limit": 3},
+                    },
+                },
+            }) + "\n")
+            proc.stdin.flush()
+            resp4 = json.loads(proc.stdout.readline())
+            self.assertFalse(resp4["result"].get("isError"))
+            self.assertIn("148575", json.dumps(resp4["result"], ensure_ascii=False))
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
