@@ -54,15 +54,25 @@ class ZanClient:
         self.token: str | None = None
 
     def _refresh_token(self) -> None:
-        # Страница клиента ставит cookie сессии, token.js выдает токен
-        self.s.get(f"{BASE}/client/", timeout=TIMEOUT)
-        r = self.s.get(f"{BASE}/api/user/token.js", timeout=TIMEOUT)
+        # Страница клиента ставит cookie сессии и csrf_token (нужен HTML Accept без X-Requested-With),
+        # а token.js требует Referer страницы клиента.
+        self.s.get(
+            f"{BASE}/client/",
+            headers={"Accept": "text/html,application/xhtml+xml,*/*", "X-Requested-With": None},
+            timeout=TIMEOUT,
+        )
+        r = self.s.get(
+            f"{BASE}/api/user/token.js",
+            headers={"Accept": "*/*", "Referer": f"{BASE}/client/", "X-Requested-With": None},
+            timeout=TIMEOUT,
+        )
         r.raise_for_status()
         m = re.search(r"document\.saved\s*=\s*['\"]([^'\"]+)['\"]", r.text)
         if not m:
             raise RuntimeError("zan.gov.kz: не найден токен в /api/user/token.js")
         self.token = m.group(1)
         self.s.headers["X-CSRF-Token"] = self.token
+        self.s.headers["Referer"] = f"{BASE}/client/"
 
     def _call(self, method: str, path: str, **kw) -> requests.Response:
         if not self.token:

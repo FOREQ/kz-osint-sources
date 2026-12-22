@@ -18,11 +18,9 @@
 | `get_npa(zan_id, language, page)` | GET `/api/documents/<id>/rus?withHtml=false&page=1` | карточка, номер adilet (ngr), статус, редакция, текст страницы |
 | `get_npa_full_text(zan_id)` | то же по всем страницам | весь текст акта |
 
-Как устроен доступ: сначала GET `/api/user/token.js` (ставит cookie сессии и
-пишет токен в `document.saved`), затем запросы с заголовком `X-CSRF-Token`.
-Без cookie и токена сервер отвечает 403. Модуль делает это сам.
+Как устроен доступ: сначала GET `/client/` с HTML-заголовком `Accept` без `X-Requested-With` (ставит cookie сессии и `csrf_token`), затем GET `/api/user/token.js` с `Referer: https://zan.gov.kz/client/` (выдает токен в `document.saved`), далее API-запросы с заголовком `X-CSRF-Token`. Без cookie и токена сервер отвечает 403. Модуль делает это сам, используя обычный User-Agent `Mozilla/5.0 (kz-osint-sources)` без подмены на браузерный.
 
-Локальный прогон 18.12.2026 на Windows: после подключения системных сертификатов (`truststore`) запрос модуля к `/api/user/token.js` получил 403, а в браузере тот же порядок (token.js, затем поиск с `X-CSRF-Token`) работает. По наблюдению другого прогона, сервер отклоняет короткий User-Agent модуля. Подмену User-Agent на браузерный в модуль не вносили: это решение владельца репозитория. Пока 403 не снят, искать акты в браузере на zan.gov.kz.
+Проверено локально 21.12.2026 на Windows (с `truststore`): `search_npa("искусственный интеллект", limit=3)` и `get_npa_full_text(148575)` работают без входа и без браузера.
 
 Пример тела запроса поиска:
 ```json
