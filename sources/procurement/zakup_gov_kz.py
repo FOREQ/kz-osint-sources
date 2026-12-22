@@ -151,7 +151,7 @@ def get_contract(contract_id: int) -> dict:
 
 def _resolve_org(organization: str) -> dict:
     digits = "".join(ch for ch in organization if ch.isdigit())
-    res = search_organizations(organization, limit=10)
+    res = search_organizations(organization, limit=20)
     items = res.get("results") or []
     if not items:
         raise ValueError(f"Организация {organization!r} не найдена в zakup.gov.kz")
@@ -159,7 +159,13 @@ def _resolve_org(organization: str) -> dict:
         for it in items:
             if str(it.get("iin_bin") or "") == digits:
                 return it
-    return items[0]
+    # При поиске по названию (без БИН) ставим головную организацию выше филиалов/представительств.
+    def _rank(it: dict) -> tuple[int, int]:
+        name = str(it.get("name") or "").lower()
+        is_branch = 1 if ("филиал" in name or "представительств" in name or "департамент" in name) else 0
+        return (is_branch, len(name))
+
+    return min(items, key=_rank)
 
 
 def search_contracts(

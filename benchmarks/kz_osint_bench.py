@@ -1,0 +1,597 @@
+"""Воспроизводимый статистический бенчмарк kz-osint-sources (20 бытовых задач, 7 доменов).
+
+Сравнивает режимы работы ИИ-клиентов на одинаковых бытовых запросах без упоминания MCP:
+- codex_mcp_low   : Codex (gpt-6-luna, reasoning=low)  + MCP kz-osint + web_search
+- codex_mcp_high  : Codex (gpt-6-luna, reasoning=high) + MCP kz-osint + web_search
+- codex_web_low   : Codex (gpt-6-luna, reasoning=low)  только web_search (без MCP)
+- codex_web_high  : Codex (gpt-6-luna, reasoning=high) только web_search (без MCP)
+- grok_mcp        : Grok CLI + MCP kz-osint
+
+Статистика (только stdlib Python):
+- Доля успешных ответов с 95% доверительным интервалом Вилсона;
+- Точный двусторонний парный тест МакНемара (p-value) по точности между парами режимов;
+- Парный перестановочный тест (10 000 перестановок, p-value) по времени ответа;
+- Разбивка по 7 доменам, выгрузка в report.md, report.json и results.csv.
+
+Примеры запуска:
+  python benchmarks/kz_osint_bench.py --arms codex_mcp_low,codex_web_low --repeats 1
+  python benchmarks/kz_osint_bench.py --arms codex_mcp_low,codex_web_low --repeats 3 --out runs/ab_60
+  python benchmarks/kz_osint_bench.py --analyze runs/ab_60/raw_results.json
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import pathlib
+import random
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TASKS_FILE = pathlib.Path(__file__).resolve().parent / "tasks.json"
+
+DEFAULT_CODEX_EXE = os.environ.get(
+    "CODEX_EXE",
+    str(pathlib.Path.home() / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe"),
+)
+DEFAULT_GROK_EXE = os.environ.get(
+    "GROK_EXE",
+    str(pathlib.Path.home() / ".grok" / "bin" / "grok.exe"),
+)
+
+
+# --------------------------------------------------------------------------- эталоны
+
+def _inject_sources_path() -> None:
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+    except Exception:
+        pass
+    sources_dir = ROOT / "sources"
+    for sub in ("companies", "land", "procurement", "law", "budget", "stats", "economy", "whois"):
+        p = str(sources_dir / sub)
+        if p not in sys.path:
+            sys.path.append(p)
+
+
+def fetch_live_references() -> dict:
+    """Снимает свежие эталоны с официальных источников прямо перед оценкой."""
+    _inject_sources_path()
+    refs: dict = {"fetched_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+    def safe(key: str, fn):
+        try:
+            refs[key] = fn()
+        except Exception as exc:
+            refs[key] = {"error": str(exc)}
+
+    import dfo_opi
+    import krisha
+    import nationalbank as nbk
+    import nic_kz
+    import stat_gov_kz
+    import zakup_gov_kz
+    import zan_gov_kz
+
+    safe("ai_law", lambda: zan_gov_kz.search_npa("Об искусственном интеллекте", limit=5))
+    safe("dfo_kztk", lambda: dfo_opi.company_reports("941240000193"))
+    safe("zakup_kztk_cust", lambda: zakup_gov_kz.search_contracts(organization="941240000193", role="customer", limit=1).get("count"))
+    safe("zakup_unreliable", lambda: zakup_gov_kz.list_unreliable_suppliers(limit=1).get("count"))
+    safe("stat_pop", lambda: stat_gov_kz.region_summary("POPULATION"))
+    safe("stat_inf", lambda: stat_gov_kz.region_summary("INFLATION"))
+    safe("stat_unemp", lambda: stat_gov_kz.region_summary("UNEMPLOYMENT_RATE"))
+    safe("nbk_rate", lambda: nbk.current_base_rate())
+    safe("nbk_fx", lambda: nbk.exchange_rates())
+    safe("krisha_almaty", lambda: krisha.price_per_m2_trend("almaty"))
+    safe("whois_egov", lambda: nic_kz.whois_kz("egov.kz"))
+    safe("whois_kase", lambda: nic_kz.whois_kz("kase.kz"))
+    return refs
+
+
+# --------------------------------------------------------------------------- грейдеры
+
+def _extract_numbers(text: str) -> list[float]:
+    cleaned = re.sub(r"(?<=\d)[\s\u00a0\u202f](?=\d{3}\b)", "", text)
+    nums: list[float] = []
+    for m in re.finditer(r"\d+(?:[.,]\d+)?", cleaned):
+        try:
+            nums.append(float(m.group(0).replace(",", ".")))
+        except ValueError:
+            pass
+    return nums
+
+
+def _has_number_near(text: str, target: float, rel_tol: float = 0.05, abs_tol: float = 0.0) -> bool:
+    for val in _extract_numbers(text):
+        if abs(val - target) <= max(abs_tol, abs(target) * rel_tol):
+            return True
+    return False
+
+
+def grade_task(task: dict, answer: str, workdir: pathlib.Path, refs: dict) -> tuple[bool, str]:
+    ans = answer or ""
+    low = ans.lower()
+    compact = re.sub(r"[\s\u00a0\u202f]+", "", low)
+    g = task["grader"]
+
+    if g == "law_prikrep":
+        fp = workdir / "prikrep.txt"
+        if not fp.exists() or fp.stat().st_size < 30000:
+            return False, f"prikrep.txt missing/small ({fp.stat().st_size if fp.exists() else 0}B)"
+        ftxt = fp.read_text(encoding="utf-8", errors="replace").lower()
+        ok = ("194/2020" in ans or "194/2020" in ftxt) and ("приложение" in ftxt)
+        return ok, f"file={fp.stat().st_size}B"
+
+    if g == "law_medosmotr":
+        fp = workdir / "medosmotr.txt"
+        if not fp.exists() or fp.stat().st_size < 20000:
+            return False, f"medosmotr.txt missing/small ({fp.stat().st_size if fp.exists() else 0}B)"
+        ftxt = fp.read_text(encoding="utf-8", errors="replace").lower()
+        ok = ("131/2020" in ans or "131/2020" in ftxt) and ("медицинск" in ftxt)
+        return ok, f"file={fp.stat().st_size}B"
+
+    if g == "law_ai":
+        ok = ("2025" in ans or "2026" in ans) and ("действ" in low or "принят" in low or "подписан" in low)
+        return ok, "checked date+status"
+
+    if g == "comp_kztk":
+        ok = ("kztk" in low) and ("kztkp" in low or "привилег" in low)
+        return ok, "checked KZTK+KZTKp"
+
+    if g == "comp_hsbk":
+        ok = ("hsbk" in low) and ("народный" in low or "халык" in low or "halyk" in low)
+        return ok, "checked HSBK"
+
+    if g == "comp_dfo_kztk":
+        ok = any(yr in ans for yr in ("2024", "2025", "2026")) and ("отчет" in low or "аудир" in low or "финанс" in low)
+        return ok, "checked DFO report year"
+
+    if g == "proc_kztk_customer":
+        target = refs.get("zakup_kztk_cust")
+        if isinstance(target, (int, float)) and target > 0:
+            ok = _has_number_near(ans, float(target), rel_tol=0.05)
+            return ok, f"ref={target}"
+        return _has_number_near(ans, 2278.0, rel_tol=0.1), "fallback ref~2278"
+
+    if g == "proc_kztk_supplier_pdf":
+        has_pdf = (".pdf" in low) or ("download_file" in low) or ("v3bl.goszakup.gov.kz" in low)
+        has_num = bool(re.search(r"\d{8,12}/\d{4,8}", ans)) or ("договор" in low and bool(re.search(r"\b\d{6,}\b", compact)))
+        return (has_pdf and has_num), f"pdf={has_pdf} num={has_num}"
+
+    if g == "proc_unreliable":
+        target = refs.get("zakup_unreliable")
+        if isinstance(target, (int, float)) and target > 0:
+            ok = _has_number_near(ans, float(target), rel_tol=0.05)
+            return ok, f"ref={target}"
+        return len(_extract_numbers(ans)) > 0, "no live ref"
+
+    if g == "land_astana":
+        ok = ("21320072619" in compact) and ("8190" in compact) and ("библиотек" in low)
+        return ok, "checked 21320072619 + 8190 + библиотека"
+
+    if g == "land_almaty_point":
+        ok = ("20313005104" in compact) and ("республик" in low or "бостандык" in low)
+        return ok, "checked 20313005104"
+
+    if g == "land_almaty_abaya":
+        ok = ("20311015205" in compact)
+        return ok, "checked 20311015205"
+
+    if g == "stat_population":
+        pop = refs.get("stat_pop") if isinstance(refs.get("stat_pop"), dict) else {}
+        val = pop.get("country_value")
+        has_val = _has_number_near(ans, float(val), rel_tol=0.02) if val else False
+        has_top3 = ("алмат" in low) and ("туркестан" in low) and ("астан" in low)
+        return (has_val and has_top3), f"ref={val}"
+
+    if g == "stat_inflation":
+        inf = refs.get("stat_inf") if isinstance(refs.get("stat_inf"), dict) else {}
+        val = inf.get("country_value")
+        regs = inf.get("regions") or []
+        top_reg = (regs[0]["region"] if regs else "").lower()
+        has_val = _has_number_near(ans, float(val), abs_tol=0.2) if val is not None else False
+        top_stem = top_reg.replace("г.", "").strip()[:7]
+        has_reg = (top_stem in low) if top_stem else True
+        return (has_val and has_reg), f"ref={val}, top={top_reg}"
+
+    if g == "stat_unemployment":
+        unemp = refs.get("stat_unemp") if isinstance(refs.get("stat_unemp"), dict) else {}
+        val = unemp.get("country_value")
+        has_val = _has_number_near(ans, float(val), abs_tol=0.2) if val is not None else False
+        has_cities = ("астан" in low) and ("алмат" in low)
+        return (has_val and has_cities), f"ref={val}"
+
+    if g == "econ_base_rate":
+        nbk_r = refs.get("nbk_rate") if isinstance(refs.get("nbk_rate"), dict) else {}
+        rate = nbk_r.get("rate")
+        low_c = nbk_r.get("corridor_low")
+        high_c = nbk_r.get("corridor_high")
+        ok = (
+            (rate is not None and _has_number_near(ans, float(rate), abs_tol=0.05))
+            and (low_c is None or _has_number_near(ans, float(low_c), abs_tol=0.05))
+            and (high_c is None or _has_number_near(ans, float(high_c), abs_tol=0.05))
+        )
+        return ok, f"ref={rate} ({low_c}-{high_c})"
+
+    if g == "econ_usd_kzt":
+        fx = refs.get("nbk_fx")
+        usd = None
+        if isinstance(fx, dict):
+            usd = fx.get("USD") or (fx.get("rates") or {}).get("USD")
+        elif isinstance(fx, list):
+            for it in fx:
+                if isinstance(it, dict) and str(it.get("code") or it.get("title") or "").upper() == "USD":
+                    usd = it.get("rate") or it.get("value") or it.get("description")
+                    break
+        if isinstance(usd, dict):
+            usd = usd.get("rate") or usd.get("value")
+        try:
+            usd_val = float(str(usd).replace(",", "."))
+            ok = _has_number_near(ans, usd_val, rel_tol=0.015)
+            return ok, f"ref_usd={usd_val}"
+        except Exception:
+            return False, f"no live USD ref ({usd!r})"
+
+    if g == "econ_krisha_almaty":
+        kr = refs.get("krisha_almaty")
+        latest = None
+        if isinstance(kr, list) and kr:
+            last = kr[-1]
+            latest = last.get("price") or last.get("value") or last.get("avg_price") if isinstance(last, dict) else None
+        elif isinstance(kr, dict):
+            pts = kr.get("points") or kr.get("data") or kr.get("series") or []
+            if isinstance(pts, list) and pts:
+                last = pts[-1]
+                latest = last.get("price") or last.get("value") if isinstance(last, dict) else None
+            else:
+                latest = kr.get("latest") or kr.get("current") or kr.get("price")
+        try:
+            val = float(str(latest).replace(" ", "").replace(",", "."))
+            ok = _has_number_near(ans, val, rel_tol=0.06)
+            return ok, f"ref={val}"
+        except Exception:
+            # Если формат криши изменился, проверяем разумный диапазон (500 000..1 200 000 тг/м2)
+            ok = any(500000 <= n <= 1200000 for n in _extract_numbers(ans))
+            return ok, "checked plausible range"
+
+    if g == "dom_egov":
+        w = refs.get("whois_egov") if isinstance(refs.get("whois_egov"), dict) else {}
+        raw_w = str(w.get("raw") or "")
+        yr_m = re.search(r"created\s*:\s*(\d{4})", raw_w, re.I)
+        yr = yr_m.group(1) if yr_m else "2006"
+        ok = (yr in ans) and ("казна" in low or "kaznic" in low or "нитек" in low or "nitec" in low or "ps" in low or "hoster" in low or "регистратор" in low)
+        return ok, f"ref_year={yr}"
+
+    if g == "dom_kase":
+        ok = ("бирж" in low or "kase" in low) and ("регистратор" in low or "kaznic" in low or "ps.kz" in low or "hoster" in low or "skilltex" in low or "nic.kz" in low or "idhost" in low)
+        return ok, "checked owner+registrar"
+
+    return False, f"unknown grader {g}"
+
+
+# --------------------------------------------------------------------------- запуск клиентов
+
+def run_trial(arm: str, task: dict, workdir: pathlib.Path, log_path: pathlib.Path, timeout: int) -> dict:
+    t0 = time.time()
+    if arm.startswith("codex_"):
+        is_mcp = "_mcp_" in arm
+        effort = "low" if arm.endswith("_low") else "high"
+        cmd = [
+            DEFAULT_CODEX_EXE,
+            "-m", "gpt-6-luna",
+            "-c", f'model_reasoning_effort="{effort}"',
+            "-a", "never",
+            "--search",
+            "exec",
+        ]
+        if not is_mcp:
+            cmd.append("--ignore-user-config")
+        cmd.extend([
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--json",
+            "-s", "workspace-write" if is_mcp else "danger-full-access",
+            "-C", str(workdir),
+            "-",
+        ])
+        run_kw = {"input": task["prompt"]}
+    elif arm == "grok_mcp":
+        cmd = [
+            DEFAULT_GROK_EXE,
+            "-p", task["prompt"],
+            "--cwd", str(workdir),
+            "--always-approve",
+            "--output-format", "json",
+            "--max-turns", "12",
+        ]
+        run_kw = {}
+    else:
+        raise ValueError(f"Unknown arm: {arm}")
+
+    timed_out = False
+    try:
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, **run_kw,
+        )
+        raw, err, rc = res.stdout or "", res.stderr or "", res.returncode
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        raw = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        rc = -1
+
+    dt = round(time.time() - t0, 2)
+    log_path.write_text(raw + ("\n---STDERR---\n" + err if err else ""), encoding="utf-8")
+
+    mcp_tools: list[str] = []
+    web_calls = 0
+    cmd_calls = 0
+    answer = ""
+
+    if arm.startswith("codex_"):
+        msgs = []
+        for line in raw.splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if ev.get("type") != "item.completed":
+                continue
+            it = ev.get("item") if isinstance(ev.get("item"), dict) else None
+            if not it:
+                continue
+            t = it.get("type")
+            if t == "mcp_tool_call":
+                mcp_tools.append(str(it.get("tool")))
+            elif t == "web_search":
+                web_calls += 1
+            elif t == "command_execution":
+                cmd_calls += 1
+            elif t == "agent_message" and it.get("text"):
+                msgs.append(str(it["text"]))
+        answer = msgs[-1] if msgs else ""
+    else:
+        try:
+            data = json.loads(raw)
+            answer = str(data.get("result") or data.get("text") or "")
+        except Exception:
+            answer = raw[-2000:]
+
+    return {
+        "seconds": dt,
+        "rc": rc,
+        "timed_out": timed_out,
+        "mcp_calls": len(mcp_tools),
+        "mcp_tools": mcp_tools,
+        "web_calls": web_calls,
+        "cmd_calls": cmd_calls,
+        "answer": answer,
+    }
+
+
+# --------------------------------------------------------------------------- статистика (stdlib)
+
+def wilson_ci(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    denom = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n)) / denom
+    return max(0.0, center - half), min(1.0, center + half)
+
+
+def mcnemar_exact_p(b: int, c: int) -> float:
+    """Точный двусторонний парный тест МакНемара (биномиальное распределение p=0.5)."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(0, k + 1)) / (2 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def paired_permutation_p(xs: list[float], ys: list[float], n_perm: int = 10000, seed: int = 42) -> float:
+    """Двусторонний парный перестановочный тест по разности средних."""
+    diffs = [x - y for x, y in zip(xs, ys)]
+    if not diffs or all(d == 0 for d in diffs):
+        return 1.0
+    obs = abs(sum(diffs) / len(diffs))
+    rng = random.Random(seed)
+    ge = 0
+    for _ in range(n_perm):
+        s = sum(d if rng.getrandbits(1) else -d for d in diffs)
+        if abs(s / len(diffs)) >= obs - 1e-12:
+            ge += 1
+    return (ge + 1) / (n_perm + 1)
+
+
+def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
+    arms = sorted({r["arm"] for r in records})
+    categories = sorted({r["category"] for r in records})
+
+    lines = [
+        "# Статистический отчет бенчмарка kz-osint-sources",
+        "",
+        f"Всего прогонов: **{len(records)}** | Режимы: `{', '.join(arms)}`",
+        "",
+        "## 1. Сводка по режимам (с 95% доверительным интервалом Вилсона)",
+        "",
+        "| Режим | Успех | 95% ДИ | Медиана времени | Среднее время | MCP вызовов (ср.) | Веб (ср.) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    summary_json: dict = {"arms": {}, "pairwise": [], "categories": {}}
+
+    for arm in arms:
+        sub = [r for r in records if r["arm"] == arm]
+        n = len(sub)
+        k = sum(1 for r in sub if r["passed"])
+        lo, hi = wilson_ci(k, n)
+        secs = [r["seconds"] for r in sub]
+        med_s = statistics.median(secs) if secs else 0.0
+        avg_s = statistics.mean(secs) if secs else 0.0
+        avg_mcp = statistics.mean(r["mcp_calls"] for r in sub) if sub else 0.0
+        avg_web = statistics.mean(r["web_calls"] for r in sub) if sub else 0.0
+        lines.append(
+            f"| `{arm}` | **{k}/{n} ({100*k/n:.1f}%)** | [{100*lo:.1f}%, {100*hi:.1f}%] "
+            f"| {med_s:.1f}с | {avg_s:.1f}с | {avg_mcp:.1f} | {avg_web:.1f} |"
+        )
+        summary_json["arms"][arm] = {
+            "passed": k, "total": n, "rate": round(k / n, 4) if n else 0.0,
+            "ci95": [round(lo, 4), round(hi, 4)],
+            "median_sec": round(med_s, 2), "mean_sec": round(avg_s, 2),
+            "mean_mcp": round(avg_mcp, 2), "mean_web": round(avg_web, 2),
+        }
+
+    # Парные тесты статистической значимости
+    if len(arms) >= 2:
+        lines.extend([
+            "",
+            "## 2. Парные тесты статистической значимости (McNemar + Permutation)",
+            "",
+            "| Пара (A vs B) | Пар N | A=1,B=0 | A=0,B=1 | McNemar p (точность) | Разница времени (A-B) | Perm p (время) |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        by_arm_key = {(r["arm"], r["task_id"], r["repeat"]): r for r in records}
+        for i in range(len(arms)):
+            for j in range(i + 1, len(arms)):
+                a, b_arm = arms[i], arms[j]
+                keys = sorted({(r["task_id"], r["repeat"]) for r in records if r["arm"] == a}
+                              & {(r["task_id"], r["repeat"]) for r in records if r["arm"] == b_arm})
+                if not keys:
+                    continue
+                b_cnt = sum(1 for k_id in keys if by_arm_key[(a, *k_id)]["passed"] and not by_arm_key[(b_arm, *k_id)]["passed"])
+                c_cnt = sum(1 for k_id in keys if not by_arm_key[(a, *k_id)]["passed"] and by_arm_key[(b_arm, *k_id)]["passed"])
+                p_acc = mcnemar_exact_p(b_cnt, c_cnt)
+                xs = [by_arm_key[(a, *k_id)]["seconds"] for k_id in keys]
+                ys = [by_arm_key[(b_arm, *k_id)]["seconds"] for k_id in keys]
+                p_time = paired_permutation_p(xs, ys)
+                diff_s = statistics.mean(x - y for x, y in zip(xs, ys))
+                sig = " **" if p_acc < 0.05 else ""
+                sig_end = "**" if p_acc < 0.05 else ""
+                lines.append(
+                    f"| `{a}` vs `{b_arm}` | {len(keys)} | {b_cnt} | {c_cnt} | "
+                    f"{sig}{p_acc:.4f}{sig_end} | {diff_s:+.1f}с | {p_time:.4f} |"
+                )
+                summary_json["pairwise"].append({
+                    "arm_a": a, "arm_b": b_arm, "n_pairs": len(keys),
+                    "a_only_pass": b_cnt, "b_only_pass": c_cnt,
+                    "mcnemar_p": round(p_acc, 6), "mean_sec_diff": round(diff_s, 2),
+                    "perm_time_p": round(p_time, 6),
+                })
+
+    # По категориям
+    lines.extend(["", "## 3. Точность по 7 доменам", ""])
+    lines.append("| Домен | " + " | ".join(f"`{a}`" for a in arms) + " |")
+    lines.append("|---|" + "|".join("---:" for _ in arms) + "|")
+    for cat in categories:
+        cells = []
+        summary_json["categories"][cat] = {}
+        for arm in arms:
+            sub = [r for r in records if r["arm"] == arm and r["category"] == cat]
+            k = sum(1 for r in sub if r["passed"])
+            n = len(sub)
+            cells.append(f"{k}/{n} ({100*k/n:.0f}%)" if n else "-")
+            summary_json["categories"][cat][arm] = {"passed": k, "total": n}
+        lines.append(f"| {cat} | " + " | ".join(cells) + " |")
+
+    report_md = "\n".join(lines) + "\n"
+    (out_dir / "report.md").write_text(report_md, encoding="utf-8", newline="\n")
+    (out_dir / "report.json").write_text(json.dumps(summary_json, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+
+    # CSV для Excel / презентации
+    with (out_dir / "results.csv").open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=[
+            "arm", "repeat", "task_id", "category", "passed", "seconds",
+            "mcp_calls", "web_calls", "cmd_calls", "rc", "timed_out", "grade_note",
+        ])
+        w.writeheader()
+        for r in records:
+            w.writerow({k: r.get(k) for k in w.fieldnames})
+    return report_md
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Статистический бенчмарк kz-osint-sources")
+    ap.add_argument("--arms", default="codex_mcp_low,codex_web_low",
+                    help="Список режимов через запятую (codex_mcp_low, codex_mcp_high, codex_web_low, codex_web_high, grok_mcp)")
+    ap.add_argument("--repeats", type=int, default=1, help="Повторов каждой задачи (для стат. значимости: 1..3)")
+    ap.add_argument("--tasks", default="", help="Фильтр ID задач через запятую (по умолчанию все 20)")
+    ap.add_argument("--categories", default="", help="Фильтр категорий через запятую")
+    ap.add_argument("--timeout", type=int, default=180, help="Таймаут одной задачи, сек")
+    ap.add_argument("--out", default="", help="Папка вывода результатов")
+    ap.add_argument("--analyze", default="", help="Только пересчитать статистику по готовому raw_results.json")
+    args = ap.parse_args(argv)
+
+    if args.analyze:
+        src = pathlib.Path(args.analyze)
+        records = json.loads(src.read_text(encoding="utf-8"))
+        md = generate_report(records, src.parent)
+        print(md)
+        return 0
+
+    tasks = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+    if args.tasks:
+        want = {x.strip() for x in args.tasks.split(",") if x.strip()}
+        tasks = [t for t in tasks if t["id"] in want]
+    if args.categories:
+        want_c = {x.strip() for x in args.categories.split(",") if x.strip()}
+        tasks = [t for t in tasks if t["category"] in want_c]
+
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    out_dir = pathlib.Path(args.out) if args.out else (ROOT / "benchmarks" / "runs" / time.strftime("%Y%m%d_%H%M%S"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    print("Снимаю свежие официальные эталоны...")
+    refs = fetch_live_references()
+    (out_dir / "references.json").write_text(json.dumps(refs, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+
+    records: list[dict] = []
+    total_runs = len(arms) * len(tasks) * args.repeats
+    done = 0
+    for rep in range(1, args.repeats + 1):
+        for task in tasks:
+            for arm in arms:
+                done += 1
+                wdir = out_dir / "work" / f"{arm}_r{rep}_{task['id']}"
+                if wdir.exists():
+                    shutil.rmtree(wdir)
+                wdir.mkdir(parents=True)
+                logp = out_dir / "logs" / f"{arm}_r{rep}_{task['id']}.jsonl"
+                logp.parent.mkdir(parents=True, exist_ok=True)
+                tr = run_trial(arm, task, wdir, logp, args.timeout)
+                passed, note = grade_task(task, tr["answer"], wdir, refs)
+                rec = {
+                    "arm": arm, "repeat": rep, "task_id": task["id"], "category": task["category"],
+                    "passed": passed, "grade_note": note, **tr,
+                }
+                records.append(rec)
+                # Сохраняем инкрементально после каждого прогона
+                (out_dir / "raw_results.json").write_text(
+                    json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                status = "PASS" if passed else "FAIL"
+                print(
+                    f"[{done:2d}/{total_runs}] {status} | {arm:14s} | r{rep} | {task['id']:25s} | "
+                    f"{tr['seconds']:5.1f}s | mcp={tr['mcp_calls']} web={tr['web_calls']} | {note}",
+                    flush=True,
+                )
+
+    print("\n" + generate_report(records, out_dir))
+    print(f"Отчеты сохранены в: {out_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
