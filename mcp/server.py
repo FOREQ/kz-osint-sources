@@ -112,7 +112,9 @@ SOURCES: list[Source] = [
            "Изменения, акты об утрате силы и местные акты в индекс не входят. "
            "Полный текст найденного акта: zan_get_npa_full_text с его id."),
     Source("law", "adilet", "adilet", "https://adilet.zan.kz/rus", "Әділет",
-           ("adilet_url", "parse_adilet_number", "find_zan_id")),
+           ("adilet_url", "parse_adilet_number", "search_docs", "get_doc", "find_zan_id"),
+           "Поиск и тексты идут через old.adilet.zan.kz (нужны системные сертификаты truststore); "
+           "find_zan_id переходит от номера adilet к карточке zan.gov.kz через офлайн-индекс."),
     Source("law", "legalacts", "legalacts", "https://legalacts.egov.kz", "Открытые НПА",
            ("search_drafts", "get_draft")),
     # Бюджет и обращения

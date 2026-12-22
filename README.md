@@ -129,7 +129,7 @@ kz-osint-sources/
 | `procurement/zakup_gov_kz.py` | Единая платформа закупок | 11 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_search_contracts`, `zakup_get_contract`, `zakup_dict_values` |
 | `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
 | `law/zan_index.py` | Локальный индекс действующих НПА (снимок 21.12.2026) | 2 | `zan_find_npa`, `zan_index_info` |
-| `law/adilet.py` | Әділет | 3 | `adilet_url`, `adilet_parse_number`, `adilet_find_zan_id` |
+| `law/adilet.py` | Әділет | 5 | `adilet_url`, `adilet_parse_number`, `adilet_search_docs`, `adilet_get_doc`, `adilet_find_zan_id` |
 | `law/legalacts.py` | Открытые НПА | 2 | `legalacts_search_drafts`, `legalacts_get_draft` |
 | `budget/budget_egov.py` | Открытые бюджеты | 2 | `budget_search`, `budget_get_program` |
 | `budget/dialog_egov.py` | Открытый диалог | 2 | `dialog_search`, `dialog_get_page` |
@@ -165,7 +165,7 @@ kz-osint-sources/
 - **Hoster.kz WHOIS:** сайт прямо запрещает автоматический доступ, `hoster_whois` возвращает ссылку. Автоматически работают nic, ps и whois.kz.
 - **КГД без токена** и **data.egov.kz без ключа:** только вручную на сайте, там капча.
 - **Карта ЕГКН (map.gov4c.kz):** участок по 11-значному кадастровому номеру модуль берет сам (сессия карты и район из номера). Поиск по адресу/РКА и точка без `district_code` не работают: бэкенд без выбранного района отвечает пусто. Справочник районов работает всегда.
-- **adilet.zan.kz:** сайт подписан национальным удостоверяющим центром РК, и без его корневого сертификата браузер и Python не открывают сайт. Тексты тех же актов отдает `zan_*`.
+- **adilet.zan.kz:** поиск и тексты работают через `old.adilet.zan.kz` (`adilet_search_docs`, `adilet_get_doc`) при наличии корневого сертификата в системе (подключается через `truststore`). Без сертификата те же акты отдает `zan_*`.
 
 ## Подключение
 
