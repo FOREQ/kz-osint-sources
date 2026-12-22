@@ -249,7 +249,90 @@ def read_xlsx(url_or_path: str, sheet: str | None = None, max_rows: int = 120,
     return {"source": url_or_path, "sheets": sheets}
 
 
+REGION_PARAMS = {
+    "POPULATION": "POPULATION",
+    "INFLATION": "INFLATION",
+    "UNEMPLOYMENT_RATE": "UNEMPLOYMENT_RATE",
+    "VRP": "VRP",
+    "INCOME": "INCOME",
+    "население": "POPULATION",
+    "инфляция": "INFLATION",
+    "безработица": "UNEMPLOYMENT_RATE",
+    "ввп": "VRP",
+    "врп": "VRP",
+    "доходы": "INCOME",
+}
+
+
+def _parse_stat_num(raw: str) -> float | int | None:
+    cleaned = re.sub(r"[\s\u00a0]+", "", (raw or "").strip()).replace(",", ".")
+    if not cleaned:
+        return None
+    try:
+        val = float(cleaned)
+        return int(val) if val.is_integer() and "." not in cleaned else val
+    except ValueError:
+        return None
+
+
+def region_summary(param: str = "POPULATION", timeout: int = 30) -> dict:
+    """Свежие сводные показатели по Казахстану и всем 20 регионам (stat.gov.kz/ru/region/).
+    param: POPULATION (население, по умолчанию), INFLATION (инфляция),
+    UNEMPLOYMENT_RATE (безработица), VRP (ИФО ВВП/ВРП), INCOME (среднедушевые доходы).
+    Также понимает русские названия ('население', 'инфляция', 'безработица', 'ввп', 'доходы').
+    Работает за <1с одним запросом, без входа и капчи. Регионы отсортированы по убыванию."""
+    key = (param or "POPULATION").strip()
+    resolved = REGION_PARAMS.get(key) or REGION_PARAMS.get(key.upper()) or REGION_PARAMS.get(key.lower())
+    if not resolved:
+        raise ValueError(f"param: одно из POPULATION, INFLATION, UNEMPLOYMENT_RATE, VRP, INCOME (получено {param!r})")
+    url = f"{BASE}/ru/region/"
+    r = requests.get(url, params={"param": resolved}, headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+
+    country_cards = []
+    selected_card = None
+    for a in soup.select("a.region-item"):
+        href = a.get("href") or ""
+        m = re.search(r"param=([A-Z_]+)", href)
+        pcode = m.group(1) if m else ""
+        num_el = a.select_one(".region-item-number")
+        title_el = a.select_one(".region-item-title")
+        raw_val = num_el.get_text(" ", strip=True) if num_el else ""
+        title = title_el.get_text(" ", strip=True) if title_el else ""
+        card = {"param": pcode, "title": title, "raw": raw_val, "value": _parse_stat_num(raw_val)}
+        country_cards.append(card)
+        if pcode == resolved:
+            selected_card = card
+
+    regions = []
+    seen = set()
+    for el in soup.select("a.city-info, div.region-info"):
+        t_el = el.select_one(".city-title, .region-title")
+        n_el = el.select_one(".city-number, .region-number")
+        name = t_el.get_text(" ", strip=True) if t_el else ""
+        raw_val = n_el.get_text(" ", strip=True) if n_el else ""
+        if not name or not raw_val or name in seen:
+            continue
+        seen.add(name)
+        regions.append({"region": name, "value": _parse_stat_num(raw_val), "raw": raw_val})
+
+    if not regions:
+        raise LayoutChanged(f"{url}?param={resolved}: не найдены карточки регионов")
+
+    regions.sort(key=lambda item: (item["value"] is None, -(item["value"] or 0)))
+    return {
+        "param": resolved,
+        "url": f"{url}?param={resolved}",
+        "indicator": selected_card["title"] if selected_card else resolved,
+        "country_value": selected_card["value"] if selected_card else None,
+        "country_raw": selected_card["raw"] if selected_card else None,
+        "regions_count": len(regions),
+        "regions": regions,
+        "all_country_indicators": country_cards,
+    }
+
+
 if __name__ == "__main__":
     import json
-    print(json.dumps(search_site("инвестиции в основной капитал Павлодарская", how="d"),
-                     ensure_ascii=False, indent=2))
+    print(json.dumps(region_summary("POPULATION"), ensure_ascii=False, indent=2)[:800])

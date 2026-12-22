@@ -141,7 +141,9 @@ SOURCES: list[Source] = [
            "Отвечает на вопросы по статистике РК на естественном языке (ru, kk, en), отдает таблицу, "
            "данные дашборда и формирует отчеты PDF, DOCX, PPTX и XLSX. Ответ идет 15..30 секунд."),
     Source("stats", "stat_gov_kz", "stat", "https://stat.gov.kz", "Бюро национальной статистики, поиск, таблицы и файлы",
-           ("search_site", "list_table_names", "list_tables", "download_file", "read_xlsx"),
+           ("region_summary", "search_site", "list_table_names", "list_tables", "download_file", "read_xlsx"),
+           "Для свежих сводных цифр по Казахстану и всем 20 регионам (население, инфляция, безработица, ВРП, доходы) "
+           "вызывайте region_summary (отвечает за <1с). "
            "Последний выпуск таблицы берите через list_tables (поиск по сайту свежие файлы находит плохо). "
            "Числа из xlsx читает read_xlsx, сверяйте месяц в названии выпуска. "
            "Реальная цена: индекс цены делите на индекс потребительских цен того же региона и той же базы "
@@ -567,8 +569,10 @@ INSTRUCTIONS = (
     "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(search_lots/search_announcements).\n"
     "- Недвижимость, адрес, участок, кадастровый номер, координаты: egkn(search по адресу, включая бытовые "
     "'Астана Достык 11'), egkn(get_parcel), egkn(parcels_at с lat/lon).\n"
-    "- Статистика РК (население, регионы, инфляция, цены, ВВП): сначала ai_taldau(ask с question='...') "
-    "или new_taldau, при необходимости stat(list_tables/read_xlsx).\n"
+    "- Статистика РК (население, инфляция, безработица, доходы, ВРП по регионам): сначала stat(region_summary) "
+    "(отвечает за <1с, все 20 регионов и актуальная дата среза). Для остальных вопросов по статистике: "
+    "ai_taldau(ask с question='...') или new_taldau; если цифры уже получены, не перепроверяй лишний раз "
+    "через медленные taldau и stat(list_tables).\n"
     "- Базовая ставка Нацбанка, курсы валют, ипотека: nbk(current_base_rate, key_rates, exchange_rates).\n"
     "- Бюджет и инвестпроекты: budget, dialog, invest; домены .kz: nic, ps, whoiskz.\n"
     "Не читай SKILL.md через shell, если инструмент уже понятен из списка выше. "

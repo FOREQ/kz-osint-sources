@@ -99,9 +99,34 @@ def _c() -> ZanClient:
     return _client
 
 
+_STATUS_ALIASES = {
+    "new": "new", "действующий": "new", "действует": "new", "действующие": "new",
+    "актуальный": "new", "active": "new",
+    "old": "old", "утративший": "old", "утратил": "old", "утративший силу": "old",
+    "upd": "upd", "измененный": "upd", "изменен": "upd",
+    "susp": "susp", "приостановлен": "susp", "приостановленный": "susp",
+    "new_not_entered": "new_not_entered", "не введен": "new_not_entered",
+}
+
+
+def _norm_status(status: list[str] | str | None) -> list[str] | None:
+    if not status:
+        return None
+    raw_list = [status] if isinstance(status, str) else list(status)
+    out = []
+    for item in raw_list:
+        key = str(item or "").strip().lower()
+        mapped = _STATUS_ALIASES.get(key)
+        if mapped:
+            out.append(mapped)
+        elif key in STATUS:
+            out.append(key)
+    return out or None
+
+
 def search_npa(query: str = "", date_from: str | None = None, date_to: str | None = None,
-               full_text: bool = False, act_types: list[str] | None = None,
-               status: list[str] | None = None, exclude: str | None = None,
+               full_text: bool = False, act_types: list[str] | str | None = None,
+               status: list[str] | str | None = None, exclude: str | None = None,
                language: str = "rus", page: int = 1, limit: int = 20) -> dict:
     """Поиск НПА.
 
@@ -112,6 +137,7 @@ def search_npa(query: str = "", date_from: str | None = None, date_to: str | Non
        "page": 1, "limit": 20, "language": "rus"}
     fullText=false ищет только в заголовках (так по умолчанию на сайте).
     date_from/date_to: дата принятия, ГГГГ-ММ-ДД.
+    status: коды ["new", "old", "upd", "susp"] или русские слова ("действующий").
     Ответ: {"page", "pageCount", "documentsFound", "list": [ {id, status,
       stateAgencyApprovalDate, summary{rus,kaz}, requisites{rus,kaz},
       actTypes, initialPublicationDate, portalPublicationDate} ]}
@@ -120,9 +146,10 @@ def search_npa(query: str = "", date_from: str | None = None, date_to: str | Non
     if full_text:
         body["fullText"] = True
     if act_types:
-        body["actTypes"] = act_types
-    if status:
-        body["status"] = status
+        body["actTypes"] = [act_types] if isinstance(act_types, str) else list(act_types)
+    norm_st = _norm_status(status)
+    if norm_st:
+        body["status"] = norm_st
     if exclude:
         body["searchExclude"] = exclude
     if date_from:

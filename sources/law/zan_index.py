@@ -136,21 +136,65 @@ def index_info() -> dict:
     return {"in_index": len(_load())}
 
 
-def find_npa(query: str, act_types: list[str] | None = None,
+_STOPWORDS = {
+    "и", "в", "во", "к", "ко", "о", "об", "по", "на", "из", "от", "до", "за", "с", "со",
+    "для", "при", "как", "что", "или", "не", "рк", "республики", "республика", "казахстан",
+    "казахстана", "приказ", "закон", "кодекс", "постановление", "правила", "правил",
+    "утверждении", "утвердить", "действующий", "действующие", "актуальный", "минздрав",
+    "минздрава", "министра", "министерства", "оказания", "государственной", "услуги",
+}
+
+_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "поликлиник": ("первичн", "медико-санитарн"),
+    "пмсп": ("первичн", "медико-санитарн"),
+    "медосмотр": ("медицинск", "осмотр"),
+    "больниц": ("стационарн",),
+    "налог": ("налогов",),
+    "пенси": ("пенсион",),
+    "школ": ("образован", "средн"),
+    "зарплат": ("оплат", "труд"),
+}
+
+
+def _light_stem(word: str) -> str:
+    w = re.sub(r"[^а-яәғқңөұүһіa-z0-9-]", "", word.lower())
+    if len(w) <= 5 or w.isdigit():
+        return w
+    # Убираем частые падежные и глагольные окончания, сохраняя основу
+    for suffix in (
+        "иями", "ями", "ами", "ения", "ение", "ений", "ению", "ением",
+        "ться", "тся", "ться", "ого", "его", "ому", "ему", "ыми", "ими",
+        "ных", "ным", "ную", "ной", "ная", "ное", "ых", "их", "ой", "ей",
+        "ам", "ям", "ом", "ем", "ах", "ях", "ов", "ев", "ия", "ие", "ий",
+        "ый", "ая", "ое", "ые", "ие", "ую", "юю", "а", "я", "у", "ю", "е", "и", "ы",
+    ):
+        if w.endswith(suffix) and len(w) - len(suffix) >= 4:
+            return w[:-len(suffix)]
+    return w
+
+
+def find_npa(query: str, act_types: list[str] | str | None = None,
              include_intl: bool = True, date_from: str | None = None,
-             date_to: str | None = None, limit: int = 20) -> list[dict]:
+             date_to: str | None = None, limit: int = 20,
+             language: str = "rus") -> list[dict]:
     """Офлайн-поиск по индексу.
 
-    query: слова через пробел, все должны встретиться в названии или
-    реквизитах (без учета регистра; окончания не учитываются, поэтому
-    лучше писать основу слова: «здравоохран», «медицин»).
+    query: слова через пробел. Сначала ищет точное совпадение всех слов в названии
+    или реквизитах; если ничего не найдено (например при бытовых формулировках вроде
+    «прикрепление к поликлинике»), автоматически переходит к поиску по основам слов
+    и синонимам.
     act_types: коды видов, например ["ЗАК", "ПРИК", "ПРАВ"].
-    Ответ: список карточек, сначала самые новые. Полный текст:
+    Ответ: список карточек, сначала наиболее релевантные и новые. Полный текст:
     zan_gov_kz.get_npa_full_text(card["id"]).
     """
-    words = [w.lower() for w in query.split() if w.strip()]
-    want = set(act_types or [])
-    out = []
+    _ = language  # индекс на русском; принимаем параметр, чтобы клиенты не падали с TypeError
+    words = [w.lower() for w in (query or "").split() if w.strip()]
+    if isinstance(act_types, str):
+        want = {act_types.strip()} if act_types.strip() else set()
+    else:
+        want = set(act_types or [])
+
+    filtered = []
     for r in _load():
         if not include_intl and r["intl"] == "1":
             continue
@@ -160,11 +204,60 @@ def find_npa(query: str, act_types: list[str] | None = None,
             continue
         if date_to and r["date"] > date_to:
             continue
+        filtered.append(r)
+
+    # 1. Точное совпадение всех слов (как раньше)
+    exact = []
+    for r in filtered:
         hay = (r["title"] + " " + r["requisites"]).lower()
         if all(w in hay for w in words):
-            out.append(r)
-    out.sort(key=lambda r: r["date"], reverse=True)
-    return out[:limit]
+            exact.append(r)
+    if exact or not words:
+        exact.sort(key=lambda r: r["date"], reverse=True)
+        return exact[:limit]
+
+    # 2. Мягкий поиск по основам слов и бытовым синонимам (без стоп-слов)
+    stems: list[str] = []
+    for w in words:
+        clean = re.sub(r"[^а-яәғқңөұүһіa-z0-9-]", "", w)
+        if not clean or clean in _STOPWORDS:
+            continue
+        st = _light_stem(clean)
+        if st and st not in stems:
+            stems.append(st)
+        for syn_key, expansions in _SYNONYMS.items():
+            if syn_key in clean:
+                for exp in expansions:
+                    if exp not in stems:
+                        stems.append(exp)
+    if not stems:
+        return []
+
+    scored: list[tuple[int, str, dict]] = []
+    min_hits = 1 if len(stems) <= 2 else 2
+    for r in filtered:
+        title_low = r["title"].lower()
+        req_low = r["requisites"].lower()
+        hay = title_low + " " + req_low
+        hits = 0
+        score = 0
+        for st in stems:
+            if st in title_low:
+                hits += 1
+                score += 4 + min(len(st), 8)
+            elif st in req_low:
+                hits += 1
+                score += 2
+        if hits >= min_hits:
+            scored.append((score, r["date"], r))
+    if not scored and min_hits > 1:
+        for r in filtered:
+            title_low = r["title"].lower()
+            hits = sum(1 for st in stems if st in title_low)
+            if hits >= 1:
+                scored.append((hits * 4, r["date"], r))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [r for _, _, r in scored[:limit]]
 
 
 TOOLS = [find_npa, index_info]
