@@ -15,7 +15,7 @@
 | zan.gov.kz | При локальном запуске сервер может отвечать 403 на запрос токена, тогда акты ищут на сайте | [sources/law](sources/law/README.md) |
 | zakup.gov.kz | Договоры конкретной организации и их тексты: в API нет поиска по словам и организации | [sources/procurement](sources/procurement/README.md) |
 | map.gov4c.kz (ЕГКН) | Поиск по адресу или РКА и участки в точке без кода района | [sources/land](sources/land/README.md) |
-| adilet.zan.kz | Сайт подписан национальным удостоверяющим центром, без его корневого сертификата не открывается | [sources/law](sources/law/README.md) |
+| adilet.zan.kz | Новый SPA API `/api/documents/search` требует авторизацию (401); поиск и полные тексты уже работают через `old.adilet.zan.kz` при наличии сертификата НУЦ РК в системе | [sources/law](sources/law/README.md) |
 | kgd.gov.kz, data.egov.kz | Без токена или ключа поиск только вручную на сайте, там капча | [sources/companies](sources/companies/README.md) |
 
 Нужен именно открытый путь. Обход капчи, проверки браузера, входа или запрета сайта не принимаем. Например, hoster.kz прямо запрещает автоматический доступ к WHOIS, поэтому его оставляем ссылкой, а WHOIS берем у nic, ps и whois.kz.
