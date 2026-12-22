@@ -415,6 +415,28 @@ def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     return tools
 
 
+_COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
+    "organization": ("query", "q", "bin", "iin_bin", "org", "company"),
+    "lat": ("latitude",),
+    "lon": ("longitude", "lng"),
+    "text": ("query", "q", "address"),
+    "question": ("query", "q", "text", "prompt"),
+    "query": ("q", "text"),
+}
+
+
+def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    sig_params = set(inspect.signature(wrapper).parameters)
+    out = dict(call_args)
+    for target, aliases in _COMPACT_PARAM_ALIASES.items():
+        if target in sig_params and target not in out:
+            for alias in aliases:
+                if alias in out and alias not in sig_params:
+                    out[target] = out.pop(alias)
+                    break
+    return out
+
+
 def _format_sig(wrapper: typing.Callable) -> str:
     sig = inspect.signature(wrapper)
     parts = []
@@ -497,7 +519,8 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
                         f"Сигнатура {grp}(action={resolved!r}): {sig_str}"
                     )
                 try:
-                    return await fn_wrapper(**call_args)
+                    normalized = _normalize_compact_params(fn_wrapper, call_args)
+                    return await fn_wrapper(**normalized)
                 except TypeError as exc:
                     raise ToolFailure(
                         f"Неверные параметры для {grp}(action={resolved!r}): {exc}. "
@@ -532,19 +555,25 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 
 INSTRUCTIONS = (
-    "Казахстанские открытые источники: компании, земля, закупки, НПА, бюджет, статистика, "
-    "экономика и жилье, домены. Имена инструментов: <источник>_<функция> (в режиме --compact: "
-    "<источник>(action='<функция>', params={...}), доступны все 26 источников и 113 функций). "
-    "Для поиска действующих законов и приказов РК начинай с офлайн-индекса zan_find_npa "
-    "(в --compact: zan(action='find_npa', params={'query': '...'})), а полный текст забирай через "
-    "zan_get_npa_full_text (в --compact: zan(action='get_npa_full_text', params={'zan_id': ...})). "
-    "Если инструмент вернул сообщение \"не сработал\", следуй шагам в сообщении: открой сайт "
-    "в браузере, найди новый запрос, обнови модуль в sources/ и сверь с контрольными значениями в README. "
-    "Перед любой работой через браузер проверь, есть ли у тебя инструмент управления браузером; "
-    "если нет, попроси пользователя его подключить. "
-    "Пустой ответ инструмента не значит \"ничего нет\": проверь на сайте в браузере. "
+    "Казахстанские открытые источники (MCP kz-osint): всегда используй эти инструменты для "
+    "вопросов о Казахстане в первую очередь, вместо веб-поиска и браузера. "
+    "Имена инструментов: <источник>_<функция> (в режиме --compact: <источник>(action='<функция>', params={...})). "
+    "Маршрутизация по темам (даже если пользователь задал вопрос обычными словами):\n"
+    "- Законы, приказы, правила, НПА РК: сначала zan(find_npa) по юридическим корням слов "
+    "(например 'прикреплен', 'медицинский осмотр'), затем zan(get_npa_full_text, save_to='<абсолютный путь>') "
+    "для сохранения текста в файл; резерв adilet(search_docs/get_doc/find_zan_id).\n"
+    "- Компании РК (биржа, акционеры, отчетность): kase(find_issuer), dfo(find_company), data_egov.\n"
+    "- Госзакупки, тендеры, контракты, договоры: zakup(search_contracts с organization='<БИН или название>', "
+    "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(search_lots/search_announcements).\n"
+    "- Недвижимость, адрес, участок, кадастровый номер, координаты: egkn(search по адресу, включая бытовые "
+    "'Астана Достык 11'), egkn(get_parcel), egkn(parcels_at с lat/lon).\n"
+    "- Статистика РК (население, регионы, инфляция, цены, ВВП): сначала ai_taldau(ask с question='...') "
+    "или new_taldau, при необходимости stat(list_tables/read_xlsx).\n"
+    "- Базовая ставка Нацбанка, курсы валют, ипотека: nbk(current_base_rate, key_rates, exchange_rates).\n"
+    "- Бюджет и инвестпроекты: budget, dialog, invest; домены .kz: nic, ps, whoiskz.\n"
+    "Не читай SKILL.md через shell, если инструмент уже понятен из списка выше. "
     "Контрольные примеры из README только для проверки модулей, никогда не выдавай их как ответ. "
-    "Капчу и вход не обходи. Данные о людях (ИИН, телефоны, адреса) не собирай."
+    "Капчу и вход не обходи. Данные о частных лицах (ИИН, телефоны, домашние адреса) не собирай."
 )
 
 

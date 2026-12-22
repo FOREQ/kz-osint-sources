@@ -443,15 +443,89 @@ def _search_in_current_district(client: EgknClient, query: str, offset: int, lim
     return data
 
 
+_RU_STREET_TO_KZ: tuple[tuple[str, str], ...] = (
+    ("достык", "Достық"),
+    ("сыганак", "Сығанақ"),
+    ("кабанбай", "Қабанбай"),
+    ("кунаев", "Қонаев"),
+    ("конаев", "Қонаев"),
+    ("мангилик", "Мәңгілік"),
+    ("туран", "Тұран"),
+    ("сарыарка", "Сарыарқа"),
+    ("сарайшык", "Сарайшық"),
+    ("нура", "Нұра"),
+    ("байконур", "Байқоңыр"),
+    ("байконыр", "Байқоңыр"),
+    ("есиль", "Есіл"),
+    ("улы дала", "Ұлы Дала"),
+    ("богенбай", "Бөгенбай"),
+    ("сейфуллин", "Сейфуллин"),
+    ("абылай", "Абылай"),
+)
+
+_ADDRESS_STOPWORDS = {
+    "г", "город", "р", "н", "р-н", "район", "обл", "область", "ул", "улица",
+    "пр", "проспект", "пр-т", "мкр", "мкр-н", "микрорайон", "д", "дом", "зд",
+    "здание", "ст", "ст-е", "строение", "к", "корп", "корпус", "кв", "уч",
+    "астана", "нур-султан", "алматы", "шымкент", "караганда", "актобе",
+    "атырау", "актау", "костанай", "павлодар", "петропавловск", "кокшетау",
+    "талдыкорган", "тараз", "кызылорда", "уральск", "усть-каменогорск",
+    "семей", "туркестан", "жезказган", "конаев", "есиль", "сарыарка",
+    "байконыр", "байконур", "алмалинский", "бостандыкский", "медеуский",
+    "ауезовский", "жетысуский", "турксибский", "алатауский", "наурызбайский",
+}
+
+
+def _extract_street_and_house(text: str) -> tuple[str | None, str | None]:
+    """Извлекает ключевое слово улицы (с подстановкой казахских букв) и номер дома
+    из произвольного адреса вида 'Астана Достык 11' или 'г. Астана, ул. Достык, д. 11'."""
+    low = (text or "").lower()
+    house_m = re.search(r"(?:зд\.?|д\.?|дом|ст-е)?\s*(\d+[а-яa-z]?)(?:\s*$|[,\s])", low)
+    house = house_m.group(1) if house_m else None
+
+    # 1. Известные улицы с казахскими буквами
+    for ru_key, kz_val in _RU_STREET_TO_KZ:
+        if ru_key in low:
+            return kz_val, house
+
+    # 2. Берем самое длинное не-служебное слово (похожее на название улицы)
+    words = re.findall(r"[а-яәғқңөұүһіa-z-]{4,}", low)
+    street_words = [w for w in words if _norm(w) not in _ADDRESS_STOPWORDS and not w.isdigit()]
+    if not street_words:
+        return None, house
+    street = max(street_words, key=len)
+    # Если слово оканчивается на 'к' или содержит 'к', пробуем вариант с 'қ'
+    if "к" in street and "қ" not in street:
+        return street.replace("к", "қ"), house
+    return street, house
+
+
+def _filter_by_house(data: dict, house: str) -> dict | None:
+    lands = data.get("lands") or []
+    pat = re.compile(rf"(?:^|[\s,./-])(?:зд\.?\s*|д\.?\s*|ст-е\s*)?{re.escape(house)}(?:$|[\s,./-])", re.I)
+    matched = [
+        item for item in lands
+        if pat.search(str((item.get("properties") or {}).get("address_ru") or ""))
+        or pat.search(str((item.get("properties") or {}).get("address_kz") or ""))
+    ]
+    if not matched:
+        return None
+    out = dict(data)
+    out["lands"] = matched
+    out["count"] = len(matched)
+    return out
+
+
 def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False,
            district_code: str | None = None, region_code: str | None = None) -> dict:
     """Поиск по кадастровому номеру, РКА или адресу.
     GET /egkn/rest/map/search?searchText=<text>&offset=0&limit=10&lang=ru&layers=
     Для 11-значного кадастрового номера район ставится сам.
     Для адреса модуль пытается определить регион и район из текста (или перебрать
-    районы города, например Астаны/Алматы/Шымкента). Для РКА или при неоднозначности
-    передайте district_code (и region_code, найти через find_district).
-    Важно: в адресах ЕГКН учитывает казахские буквы (например Достық, а не Достык).
+    районы города, например Астаны/Алматы/Шымкента). Поддерживает бытовые адреса
+    вроде 'Астана Достык 11' (автоматически подставляет казахские буквы и фильтрует
+    по номеру дома, если точный запрос вернул 0).
+    Для РКА или при неоднозначности передайте district_code (и region_code, найти через find_district).
     Ответ: {"count", "lands", "part", "req", "free"}."""
     client = _c()
     query = _digits(text) if _cadastral_parts(text) else text
@@ -460,20 +534,66 @@ def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False,
         rc = region_code or (parts[0] if parts else None)
         rc = _resolve_region_for_district(client, district_code, rc)
         client.select_district(rc, district_code)
-        return _search_in_current_district(client, query, offset, limit, geometry)
+        data = _search_in_current_district(client, query, offset, limit, geometry)
+        if (data.get("count") or 0) == 0 and not _cadastral_parts(text):
+            street, house = _extract_street_and_house(text)
+            if street:
+                fb_q = f"{street}, зд. {house}" if house else street
+                fb = _search_in_current_district(client, fb_q, 0, max(limit, 20), geometry)
+                if (fb.get("count") or 0) > 0:
+                    return fb
+                if house:
+                    fb2 = _search_in_current_district(client, street, 0, 50, geometry)
+                    filtered = _filter_by_house(fb2, house)
+                    if filtered:
+                        return filtered
+        return data
 
     if client.select_from_cadastral(text):
         return _search_in_current_district(client, query, offset, limit, geometry)
 
     candidates = _infer_address_candidates(client, text)
     if candidates:
+        street, house = _extract_street_and_house(text)
         last_data: dict | None = None
+        best_broad: dict | None = None
         for rc, dc in candidates:
             client.select_district(rc, dc)
             data = _search_in_current_district(client, query, offset, limit, geometry)
             last_data = data
             if (data.get("count") or 0) > 0 or any(data.get(k) for k in ("lands", "part", "req", "free")):
+                # Если в адресе указан конкретный номер дома, но вернулась шумная выборка
+                # (например гаражи 1147/1 на запрос "... 11"), не останавливаемся раньше точного совпадения.
+                if house and (data.get("count") or 0) > 5 and not _filter_by_house(data, house):
+                    if best_broad is None:
+                        best_broad = data
+                    continue
                 return data
+        # Запасной поиск для бытовых адресов ("Астана Достык 11" -> улица "Достық" + номер дома "11")
+        if street:
+            if house:
+                # Сначала ищем точное совпадение улица + дом по всем районам-кандидатам
+                for rc, dc in candidates:
+                    client.select_district(rc, dc)
+                    for variant in (f"{street}, зд. {house}", f"{street}, д. {house}"):
+                        fb = _search_in_current_district(client, variant, 0, limit, geometry)
+                        if (fb.get("count") or 0) > 0:
+                            return fb
+                # Если точного варианта нет, фильтруем по номеру дома среди результатов улицы
+                for rc, dc in candidates:
+                    client.select_district(rc, dc)
+                    fb_all = _search_in_current_district(client, street, 0, 50, geometry)
+                    filtered = _filter_by_house(fb_all, house)
+                    if filtered:
+                        return filtered
+            else:
+                for rc, dc in candidates:
+                    client.select_district(rc, dc)
+                    fb = _search_in_current_district(client, street, offset, limit, geometry)
+                    if (fb.get("count") or 0) > 0:
+                        return fb
+        if best_broad is not None:
+            return best_broad
         if last_data is not None:
             return last_data
 
