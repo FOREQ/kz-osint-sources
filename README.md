@@ -91,7 +91,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 108 инструментов по 26 сайтам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 109 инструментов по 26 сайтам.
 
 ```
 kz-osint-sources/
@@ -124,7 +124,7 @@ kz-osint-sources/
 | `companies/data_egov.py` | Портал открытых данных | 4 | `data_egov_find_datasets`, `data_egov_get_mapping`, `data_egov_query_dataset`, `data_egov_find_company` |
 | `companies/kgd.py` | КГД, поиск налогоплательщика | 1 | `kgd_find_taxpayer` |
 | `companies/elicense.py` | Электронное лицензирование | 1 | `elicense_find_licenses` |
-| `land/egkn_gov4c.py` | Публичная кадастровая карта ЕГКН | 6 | `egkn_search`, `egkn_get_parcel`, `egkn_parcels_at`, `egkn_parcels_at_xy`, `egkn_list_districts`, `egkn_wms_map_url` |
+| `land/egkn_gov4c.py` | Публичная кадастровая карта ЕГКН | 7 | `egkn_search`, `egkn_get_parcel`, `egkn_parcels_at`, `egkn_parcels_at_xy`, `egkn_find_district`, `egkn_list_districts`, `egkn_wms_map_url` |
 | `land/aisgzk.py` | Кадастровая карта АИС ГЗК | 3 | `aisgzk_service_layers`, `aisgzk_layer_for_district`, `aisgzk_get_parcel` |
 | `procurement/zakup_gov_kz.py` | Единая платформа закупок | 9 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_dict_values` |
 | `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
@@ -164,7 +164,7 @@ kz-osint-sources/
 - **Договоры на zakup.gov.kz:** `zakup_list_contracts` отдает только общий список по страницам, поиска по словам и организации у API нет. Договоры конкретной организации и их тексты смотрят на сайте.
 - **Hoster.kz WHOIS:** сайт прямо запрещает автоматический доступ, `hoster_whois` возвращает ссылку. Автоматически работают nic, ps и whois.kz.
 - **КГД без токена** и **data.egov.kz без ключа:** только вручную на сайте, там капча.
-- **Карта ЕГКН (map.gov4c.kz):** участок по 11-значному кадастровому номеру модуль берет сам (сессия карты и район из номера). Поиск по адресу/РКА и точка без `district_code` не работают: бэкенд без выбранного района отвечает пусто. Справочник районов работает всегда.
+- **Карта ЕГКН (map.gov4c.kz):** участок по 11-значному кадастровому номеру, поиск по адресу и точка в Астане, Алматы и Шымкенте работают автоматически (модуль сам подбирает район и проекцию EPSG:10943..10949). Для РКА и точек в других регионах найдите коды через `egkn_find_district` и передайте `district_code` и `region_code`. Справочник районов работает всегда.
 - **adilet.zan.kz:** сайт подписан национальным удостоверяющим центром РК, и без его корневого сертификата браузер и Python не открывают сайт. Тексты тех же актов отдает `zan_*`.
 
 ## Подключение

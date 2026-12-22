@@ -22,13 +22,20 @@
   (Есиль: code=320, srs=10946). Поиск привязан к выбранному району:
   без PUT тело {}, с чужим районом count=0.
 Кадастровый номер из 11 цифр сам несет регион и район (21320072619 -> 21 и 320).
-Для поиска по адресу или РКА и для точки нужен district_code (и при неоднозначности
-region_code). User-Agent модуля не подменяли. Справочник районов работает без сессии.
+Для поиска по адресу модуль пытается сам определить регион и район из текста адреса
+(через справочник районов) или перебрать районы города республиканского значения;
+для точки (lat, lon) в Астане, Алматы и Шымкенте район подбирается автоматически
+с учетом проекции EPSG:10943..10949. Для остальных регионов и РКА можно найти коды
+через find_district и передать district_code (и region_code).
+User-Agent модуля не подменяли. Справочник районов работает без сессии.
 В ответе есть поля cuser и uuser (кто из сотрудников вносил запись),
 модуль их убирает.
-Запросы описаны по наблюдению в браузере и локальному прогону 18.12.2026.
+Запросы описаны по наблюдению в браузере и локальному прогону 18.12.2026;
+автоподбор района и проекций EPSG:10943..10949 проверен 22.12.2026.
 """
 from __future__ import annotations
+
+import re
 
 import requests
 
@@ -43,13 +50,75 @@ HEADERS = {
 }
 TIMEOUT = 30
 
-# Проекция карты (из кода сайта)
+# Проекция карты (из кода сайта): зоны Гаусса-Крюгера EPSG:10943..10949.
+# Для 10946: зона 12, lon_0=69, x_0=12500000; для 10947 (Алматы): зона 13, lon_0=75, x_0=13500000.
 EGKN_PROJ = ("+proj=tmerc +lat_0=0 +lon_0=69 +k=1 +x_0=12500000 +y_0=0 "
              "+ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs")
 
 DROP_FIELDS = {"cuser", "uuser"}
 
-_transformer = None
+# Ограничивающие прямоугольники (lat_min, lat_max, lon_min, lon_max) крупных городов
+# для автоподбора района в parcels_at без ручного district_code.
+CITY_BBOXES: tuple[tuple[str, float, float, float, float], ...] = (
+    ("21", 50.90, 51.38, 71.10, 71.80),  # г. Астана (6 районов)
+    ("20", 43.05, 43.48, 76.68, 77.20),  # г. Алматы (8 районов)
+    ("22", 42.10, 42.55, 69.35, 69.90),  # г. Шымкент (5 районов)
+)
+
+# Частые названия регионов и областных центров -> код региона ЕГКН
+REGION_ALIASES: dict[str, str] = {
+    "акмолинск": "01", "кокшетау": "01",
+    "актюбинск": "02", "актобе": "02",
+    "алматинск": "03", "конаев": "03", "капшагай": "03",
+    "атырауск": "04", "атырау": "04",
+    "восточно-казахстанск": "05", "усть-каменогорск": "05", "оскемен": "05",
+    "жамбылск": "06", "тараз": "06",
+    "западно-казахстанск": "08", "уральск": "08", "орал": "08",
+    "карагандинск": "09", "караганда": "09",
+    "кызылординск": "10", "кызылорда": "10",
+    "костанайск": "12", "костанай": "12",
+    "мангистауск": "13", "актау": "13",
+    "павлодарск": "14", "павлодар": "14",
+    "северо-казахстанск": "15", "петропавловск": "15",
+    "туркестанск": "19", "туркестан": "19",
+    "алматы": "20",
+    "астана": "21", "нур-султан": "21",
+    "шымкент": "22",
+    "абайск": "23", "область абай": "23", "семей": "23",
+    "жетису": "24", "талдыкорган": "24",
+    "улытау": "25", "жезказган": "25",
+}
+
+_KZ_FOLD = str.maketrans({
+    "ә": "а", "ғ": "г", "қ": "к", "ң": "н", "ө": "о",
+    "ұ": "у", "ү": "у", "һ": "х", "і": "и", "\u0451": "е",
+})
+
+_transformers: dict[int, object] = {}
+
+
+def _norm(text: str) -> str:
+    low = (text or "").lower().translate(_KZ_FOLD)
+    low = re.sub(r"\(\d{2}(?:-\d{3})?\)", " ", low)
+    low = re.sub(r"[^a-zа-я0-9-]+", " ", low)
+    return " ".join(low.split())
+
+
+def _proj_for_srs(srs: int | str | None) -> tuple[int, str]:
+    try:
+        code = int(srs) if srs is not None else 10946
+    except (TypeError, ValueError):
+        code = 10946
+    if 10942 <= code <= 10950:
+        zone = code - 10934
+        lon_0 = zone * 6 - 3
+        x_0 = zone * 1_000_000 + 500_000
+        proj = (
+            f"+proj=tmerc +lat_0=0 +lon_0={lon_0} +k=1 +x_0={x_0} +y_0=0 "
+            "+ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs"
+        )
+        return code, proj
+    return 10946, EGKN_PROJ
 
 
 class BrowserRequired(RuntimeError):
@@ -60,20 +129,23 @@ def _need_browser(what: str) -> BrowserRequired:
     return BrowserRequired(
         f"бэкенд ЕГКН не отдал данные на {what} (пустой ответ без района в сессии). "
         "Для кадастрового номера из 11 цифр модуль сам ставит район. Для адреса, РКА "
-        f"или точки передайте district_code (Есиль: 320) и region_code (Астана: 21). "
+        "или точки укажите город/район в запросе либо найдите коды через egkn_find_district "
+        "и передайте district_code (Есиль: 320) и region_code (Астана: 21). "
         f"Либо откройте {MAP_URL} в браузере, выберите район и найдите участок там. "
         "Если и в браузере участка нет, только тогда отвечайте, что его нет."
     )
 
 
-def _to_egkn(lat: float, lon: float) -> tuple[float, float]:
-    """WGS84 -> EPSG:10946. Нужен pyproj (pip install pyproj).
-    Пример: Байтерек 51.1283, 71.4305 -> 12670133.69, 5669169.24."""
-    global _transformer
-    if _transformer is None:
+def _to_egkn(lat: float, lon: float, srs: int | str = 10946) -> tuple[float, float]:
+    """WGS84 -> EPSG:10943..10949. Нужен pyproj (pip install pyproj).
+    Пример: Байтерек 51.1283, 71.4305 (srs=10946) -> 12670133.69, 5669169.24."""
+    code, proj = _proj_for_srs(srs)
+    tr = _transformers.get(code)
+    if tr is None:
         from pyproj import Transformer
-        _transformer = Transformer.from_crs("EPSG:4326", EGKN_PROJ, always_xy=True)
-    x, y = _transformer.transform(lon, lat)
+        tr = Transformer.from_crs("EPSG:4326", proj, always_xy=True)
+        _transformers[code] = tr
+    x, y = tr.transform(lon, lat)
     return x, y
 
 
@@ -207,27 +279,155 @@ def _empty_session(data) -> bool:
     ))
 
 
-def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False,
-           district_code: str | None = None, region_code: str | None = None) -> dict:
-    """Поиск по кадастровому номеру, РКА или адресу.
-    GET /egkn/rest/map/search?searchText=<text>&offset=0&limit=10&lang=ru&layers=
-    Для 11-значного кадастрового номера район ставится сам.
-    Для адреса и РКА передайте district_code (и region_code, если код района
-    повторяется). Ответ: {"count", "lands", "part", "req", "free"}."""
-    client = _c()
-    if district_code:
-        if not region_code:
-            parts = _cadastral_parts(text)
-            region_code = parts[0] if parts else None
-        if not region_code:
-            raise BrowserRequired(
-                "для поиска по адресу или РКА нужен region_code вместе с district_code "
-                "(Астана / Есиль: 21 и 320). Либо передайте кадастровый номер из 11 цифр."
-            )
-        client.select_district(region_code, district_code)
-    elif not client.select_from_cadastral(text):
-        client._ensure_login()
-    query = _digits(text) if _cadastral_parts(text) else text
+def _flatten_districts(regions: list[dict]) -> list[dict]:
+    items = []
+    for region in regions:
+        rc = str(region.get("code") or "")
+        rname = str(region.get("nameRu") or "")
+        rname_kz = str(region.get("nameKz") or "")
+        for d in region.get("districts") or []:
+            items.append({
+                "region_code": rc,
+                "district_code": str(d.get("code") or ""),
+                "region_name": rname,
+                "region_name_kz": rname_kz,
+                "district_name": str(d.get("nameRu") or ""),
+                "district_name_kz": str(d.get("nameKz") or ""),
+                "district_id": d.get("id"),
+                "kato": str(d.get("kato") or ""),
+                "srs": str(d.get("srs") or "10946"),
+            })
+    return items
+
+
+def find_district(query: str, lang: str = "ru", limit: int = 10) -> list[dict]:
+    """Поиск региона и района ЕГКН по названию, коду (например '21-320') или КАТО.
+    Возвращает [{region_code, district_code, region_name, district_name,
+    district_id, kato, srs}]. Работает без сессии карты."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    items = _flatten_districts(_c().districts(lang))
+    pair = re.fullmatch(r"(\d{2})[-:\s]+(\d{3})", q)
+    if pair:
+        rc, dc = pair.group(1), pair.group(2)
+        return [it for it in items if it["region_code"] == rc and it["district_code"] == dc][:limit]
+    if q.isdigit():
+        exact = [it for it in items if q in (it["district_code"], it["kato"], it["region_code"])]
+        if exact:
+            return exact[:limit]
+
+    q_norm = _norm(q)
+    tokens = [t for t in q_norm.split() if len(t) >= 2 and t not in ("г", "р", "н", "р-н", "район", "область", "обл", "город", "село", "пос")]
+    if not tokens:
+        return []
+
+    scored: list[tuple[int, dict]] = []
+    for it in items:
+        d_ru = _norm(it["district_name"])
+        d_kz = _norm(it["district_name_kz"])
+        r_ru = _norm(it["region_name"])
+        r_kz = _norm(it["region_name_kz"])
+        hay = f"{r_ru} {r_kz} {d_ru} {d_kz}"
+        score = 0
+        matched = 0
+        for tok in tokens:
+            stem = tok[:-2] if len(tok) > 5 else tok
+            if tok == d_ru or tok == d_kz:
+                score += 10
+                matched += 1
+            elif tok in d_ru or tok in d_kz or (len(stem) >= 4 and (stem in d_ru or stem in d_kz)):
+                score += 6
+                matched += 1
+            elif tok in r_ru or tok in r_kz or (len(stem) >= 4 and (stem in r_ru or stem in r_kz)):
+                score += 3
+                matched += 1
+            elif REGION_ALIASES.get(tok) == it["region_code"] or any(
+                k in tok and v == it["region_code"] for k, v in REGION_ALIASES.items()
+            ):
+                score += 3
+                matched += 1
+        if matched == len(tokens):
+            score += 5
+        if score > 0 and (matched == len(tokens) or (len(tokens) > 1 and matched >= len(tokens) - 1 and any(t in hay for t in tokens))):
+            scored.append((score, it))
+    scored.sort(key=lambda pair_item: (-pair_item[0], pair_item[1]["region_code"], pair_item[1]["district_code"]))
+    return [it for _, it in scored[:limit]]
+
+
+def _resolve_region_for_district(client: EgknClient, district_code: str, region_code: str | None) -> str:
+    if region_code:
+        return str(region_code)
+    matches = [it["region_code"] for it in _flatten_districts(client.districts())
+               if it["district_code"] == str(district_code)]
+    if len(matches) == 1:
+        return matches[0]
+    raise BrowserRequired(
+        f"код района {district_code} не позволяет однозначно выбрать регион "
+        "(передайте region_code вместе с district_code, например Астана / Есиль: 21 и 320)."
+    )
+
+
+def _infer_address_candidates(client: EgknClient, text: str) -> list[tuple[str, str]]:
+    """Определяет вероятные (region_code, district_code) по тексту адреса."""
+    norm = _norm(text)
+    if not norm:
+        return []
+    words = norm.split()
+    items = _flatten_districts(client.districts())
+
+    # 1. Ищем регион по тексту
+    region_code: str | None = None
+    # Сначала более длинные ключи (например 'алматинск' раньше 'алматы')
+    for key in sorted(REGION_ALIASES, key=len, reverse=True):
+        if re.search(rf"(?:^|\s){re.escape(key)}", norm):
+            region_code = REGION_ALIASES[key]
+            break
+
+    # 2. Ищем район в найденном регионе (или по всей стране, если район уникален)
+    pool = [it for it in items if it["region_code"] == region_code] if region_code else items
+    matched_districts: list[tuple[int, str, str]] = []
+    for it in pool:
+        names = [n for n in (_norm(it["district_name"]), _norm(it["district_name_kz"])) if len(n) >= 4]
+        best = 0
+        for name in names:
+            # Не путать район "Алматы" в Астане с городом "г. Алматы"
+            if name == "алматы" and it["region_code"] == "21" and not region_code:
+                continue
+            if re.search(rf"(?:^|\s){re.escape(name)}(?:$|\s)", norm):
+                best = max(best, len(name) + 10)
+            elif len(name) >= 5:
+                stem = name[:-2] if name.endswith(("ий", "ый", "ой")) else name
+                if len(stem) >= 4 and re.search(rf"(?:^|\s){re.escape(stem)}", norm):
+                    best = max(best, len(stem) + 4)
+        if best > 0:
+            # Бонус, если рядом со словом района есть "р-н" / "район"
+            if any(w in ("р-н", "район", "р") for w in words):
+                best += 2
+            matched_districts.append((best, it["region_code"], it["district_code"]))
+
+    if matched_districts:
+        matched_districts.sort(key=lambda x: -x[0])
+        seen: set[tuple[str, str]] = set()
+        out: list[tuple[str, str]] = []
+        for _, rc, dc in matched_districts:
+            if (rc, dc) not in seen:
+                seen.add((rc, dc))
+                out.append((rc, dc))
+        return out[:5]
+
+    # 3. Регион определен, район в адресе не указан: для городов и малых областей (<= 10 районов)
+    # пробуем их районы по очереди.
+    if region_code:
+        reg_districts = [(it["region_code"], it["district_code"])
+                         for it in items if it["region_code"] == region_code]
+        if len(reg_districts) <= 10:
+            return reg_districts
+    return []
+
+
+def _search_in_current_district(client: EgknClient, query: str, offset: int, limit: int,
+                                geometry: bool) -> dict:
     r = client.request(
         "GET", f"{BASE}/search",
         params={"searchText": query, "offset": offset, "limit": limit,
@@ -235,12 +435,50 @@ def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False,
     )
     data = r.json()
     if _empty_session(data):
-        raise _need_browser(f"поиск \"{text}\"")
+        raise _need_browser(f"поиск \"{query}\"")
     for key in ("lands", "part", "req", "free"):
         if isinstance(data.get(key), list):
             data[key] = [_clean(f, geometry) if isinstance(f, dict) else f
                          for f in data[key]]
     return data
+
+
+def search(text: str, limit: int = 10, offset: int = 0, geometry: bool = False,
+           district_code: str | None = None, region_code: str | None = None) -> dict:
+    """Поиск по кадастровому номеру, РКА или адресу.
+    GET /egkn/rest/map/search?searchText=<text>&offset=0&limit=10&lang=ru&layers=
+    Для 11-значного кадастрового номера район ставится сам.
+    Для адреса модуль пытается определить регион и район из текста (или перебрать
+    районы города, например Астаны/Алматы/Шымкента). Для РКА или при неоднозначности
+    передайте district_code (и region_code, найти через find_district).
+    Важно: в адресах ЕГКН учитывает казахские буквы (например Достық, а не Достык).
+    Ответ: {"count", "lands", "part", "req", "free"}."""
+    client = _c()
+    query = _digits(text) if _cadastral_parts(text) else text
+    if district_code:
+        parts = _cadastral_parts(text)
+        rc = region_code or (parts[0] if parts else None)
+        rc = _resolve_region_for_district(client, district_code, rc)
+        client.select_district(rc, district_code)
+        return _search_in_current_district(client, query, offset, limit, geometry)
+
+    if client.select_from_cadastral(text):
+        return _search_in_current_district(client, query, offset, limit, geometry)
+
+    candidates = _infer_address_candidates(client, text)
+    if candidates:
+        last_data: dict | None = None
+        for rc, dc in candidates:
+            client.select_district(rc, dc)
+            data = _search_in_current_district(client, query, offset, limit, geometry)
+            last_data = data
+            if (data.get("count") or 0) > 0 or any(data.get(k) for k in ("lands", "part", "req", "free")):
+                return data
+        if last_data is not None:
+            return last_data
+
+    client._ensure_login()
+    return _search_in_current_district(client, query, offset, limit, geometry)
 
 
 def get_parcel(cadastral_number: str, geometry: bool = False) -> dict:
@@ -263,29 +501,56 @@ def get_parcel(cadastral_number: str, geometry: bool = False) -> dict:
     return lands[0]
 
 
+def _city_region_for_point(lat: float, lon: float) -> str | None:
+    for rc, lat_min, lat_max, lon_min, lon_max in CITY_BBOXES:
+        if lat_min <= lat <= lat_max and lon_min <= lon <= lon_max:
+            return rc
+    return None
+
+
 def parcels_at(lat: float, lon: float, geometry: bool = False,
                district_code: str | None = None,
                region_code: str | None = None) -> list[dict]:
-    """Участки в точке.
-    GET /egkn/rest/map/get?x=<X>&y=<Y>&layers=uk,lands&lang=ru (X, Y в EPSG:10946)
-    Нужен район в сессии: district_code/region_code или предыдущий get_parcel.
-    Проверка: точка 12669950.69, 5669069.24 вернула участок 21320072619."""
-    x, y = _to_egkn(lat, lon)
+    """Участки в точке (широта, долгота WGS84).
+    GET /egkn/rest/map/get?x=<X>&y=<Y>&layers=uk,lands&lang=ru (X, Y в проекции района EPSG:10943..10949).
+    Для Астаны, Алматы и Шымкента район и проекция подбираются автоматически, если
+    district_code не передан. Для остальных регионов передайте district_code и region_code
+    (можно найти через find_district).
+    Проверка: точка 51.1283, 71.4305 в Астане возвращает участок 21320072619."""
+    client = _c()
+    if district_code:
+        rc = _resolve_region_for_district(client, district_code, region_code)
+        found = client.select_district(rc, district_code)
+        x, y = _to_egkn(lat, lon, found.get("srs") or 10946)
+        return parcels_at_xy(x, y, geometry, district_code, rc)
+
+    city_rc = _city_region_for_point(lat, lon)
+    if city_rc:
+        city_districts = [it for it in _flatten_districts(client.districts())
+                          if it["region_code"] == city_rc]
+        # Если в сессии уже выбран район этого города, пробуем его первым.
+        city_districts.sort(key=lambda it: 0 if it["district_code"] == client._district_code else 1)
+        for it in city_districts:
+            client.select_district(it["region_code"], it["district_code"])
+            x, y = _to_egkn(lat, lon, it["srs"])
+            lands = parcels_at_xy(x, y, geometry, it["district_code"], it["region_code"])
+            if lands:
+                return lands
+        return []
+
+    srs = client._srs or 10946
+    x, y = _to_egkn(lat, lon, srs)
     return parcels_at_xy(x, y, geometry, district_code, region_code)
 
 
 def parcels_at_xy(x: float, y: float, geometry: bool = False,
                   district_code: str | None = None,
                   region_code: str | None = None) -> list[dict]:
-    """То же по координатам карты EPSG:10946."""
+    """То же по координатам карты EPSG:10943..10949."""
     client = _c()
     if district_code:
-        if not region_code:
-            raise BrowserRequired(
-                "для точки передайте region_code вместе с district_code "
-                "(Астана / Есиль: 21 и 320)."
-            )
-        client.select_district(region_code, district_code)
+        rc = _resolve_region_for_district(client, district_code, region_code)
+        client.select_district(rc, district_code)
     else:
         client._ensure_login()
     r = client.request(
