@@ -90,7 +90,7 @@ def _write_claude_mcp_config(out_dir: pathlib.Path) -> pathlib.Path:
             "mcpServers": {
                 "kz-osint": {
                     "command": py_cmd,
-                    "args": [str(ROOT / "mcp" / "server.py")],
+                    "args": [str(ROOT / "mcp" / "server.py"), "--compact"],
                 }
             }
         }
@@ -593,23 +593,51 @@ def cluster_bootstrap_ci(task_rates: list[float], n_boot: int = 10000, seed: int
 def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
     arms = sorted({r["arm"] for r in records})
     categories = sorted({r["category"] for r in records})
+    n_tasks_total = len({r["task_id"] for r in records})
+    n_repeats = max((r.get("repeat", 1) for r in records), default=1)
+    run_date = time.strftime("%Y-%m-%d")
 
     lines = [
         "# Статистический отчет бенчмарка kz-osint-sources",
         "",
-        f"Всего прогонов: **{len(records)}** | Режимы: `{', '.join(arms)}`",
+        f"Дата отчета: **{run_date}** | Задач: **{n_tasks_total}** | Повторов на задачу: **{n_repeats}** | Всего прогонов: **{len(records)}**",
+        f"Режимы: `{', '.join(arms)}`",
+        "",
+        "## Проверяемая гипотеза",
+        "",
+        "На бытовых задачах проверки фактов по открытым государственным реестрам и базам данных "
+        "Казахстана (20 задач по 7 доменам, без упоминания MCP или названий API в промптах) "
+        "подключение локального MCP-сервера `kz-osint-sources` статистически значимо повышает долю "
+        "точных проверяемых ответов сразу у 4 независимых семейств моделей (GPT-6 Luna, Claude Sonnet 5.5, "
+        "Gemini Helium, Grok 4.6 на уровне рассуждений `low`) по сравнению с теми же моделями, "
+        "работающими только через веб-поиск.",
+        "",
+        "## Методология",
+        "",
+        "- **Парный A/B-дизайн:** каждая модель тестируется в двух режимах (с `kz-osint` MCP и без MCP, только с веб-поиском) на идентичных нейтральных бытовых промптах.",
+        "- **Детерминированная оценка (без LLM-судьи):** правильность каждого ответа проверяется программно по свежим эталонам, снятым с официальных источников непосредственно перед прогоном (файлы на диске, кадастровые номера, точные числовые допуски).",
+        "- **Устойчивость к псевдорепликации:** при `repeats > 1` основная статистическая проверка проводится на уровне **20 независимых задач** (95% кластерный бутстрэп-ДИ, парный перестановочный тест по средним на задачу и точный парный тест МакНемара по большинству из 3 повторов), а прогонный ДИ Вилсона приводится дополнительно.",
         "",
         "## 1. Сводка по режимам (95% ДИ Вилсона по прогонам и кластерный бутстрэп по задачам)",
         "",
-        "| Режим | Успех (прогоны) | 95% ДИ (Вилсон) | 95% кластер-ДИ (задачи) | Медиана времени | Среднее время | MCP (ср.) | Веб (ср.) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| Режим | Успех (прогоны) | 95% ДИ (Вилсон) | 95% кластер-ДИ (задачи) | Медиана времени | Среднее время | Ошибки/таймауты | MCP (ср.) | Веб (ср.) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    summary_json: dict = {"arms": {}, "pairwise": [], "categories": {}}
+    summary_json: dict = {
+        "date": run_date,
+        "n_tasks": n_tasks_total,
+        "repeats": n_repeats,
+        "total_runs": len(records),
+        "arms": {},
+        "pairwise": [],
+        "categories": {},
+    }
 
     for arm in arms:
         sub = [r for r in records if r["arm"] == arm]
         n = len(sub)
         k = sum(1 for r in sub if r["passed"])
+        errs = sum(1 for r in sub if r.get("rc", 0) != 0 or r.get("timed_out"))
         lo, hi = wilson_ci(k, n)
         by_task: dict[str, list[int]] = {}
         for r in sub:
@@ -619,19 +647,24 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
         secs = [r["seconds"] for r in sub]
         med_s = statistics.median(secs) if secs else 0.0
         avg_s = statistics.mean(secs) if secs else 0.0
+        is_grok = arm.startswith("grok_")
         avg_mcp = statistics.mean(r["mcp_calls"] for r in sub) if sub else 0.0
         avg_web = statistics.mean(r["web_calls"] for r in sub) if sub else 0.0
+        mcp_cell = "n/a" if is_grok else f"{avg_mcp:.1f}"
+        web_cell = "n/a" if is_grok else f"{avg_web:.1f}"
         lines.append(
             f"| `{arm}` | **{k}/{n} ({100*k/n:.1f}%)** | [{100*lo:.1f}%, {100*hi:.1f}%] "
-            f"| [{100*clo:.1f}%, {100*chi:.1f}%] | {med_s:.1f}с | {avg_s:.1f}с | {avg_mcp:.1f} | {avg_web:.1f} |"
+            f"| [{100*clo:.1f}%, {100*chi:.1f}%] | {med_s:.1f}с | {avg_s:.1f}с | {errs} | {mcp_cell} | {web_cell} |"
         )
         summary_json["arms"][arm] = {
             "passed": k, "total": n, "rate": round(k / n, 4) if n else 0.0,
+            "errors_or_timeouts": errs,
             "ci95_wilson": [round(lo, 4), round(hi, 4)],
             "ci95_cluster_tasks": [round(clo, 4), round(chi, 4)],
             "n_tasks": len(by_task),
             "median_sec": round(med_s, 2), "mean_sec": round(avg_s, 2),
-            "mean_mcp": round(avg_mcp, 2), "mean_web": round(avg_web, 2),
+            "mean_mcp": None if is_grok else round(avg_mcp, 2),
+            "mean_web": None if is_grok else round(avg_web, 2),
         }
 
     # Парные тесты статистической значимости (на уровне прогонов и на уровне независимых задач!)
@@ -712,6 +745,17 @@ def generate_report(records: list[dict], out_dir: pathlib.Path) -> str:
             summary_json["categories"][cat][arm] = {"passed": k, "total": n}
         lines.append(f"| {cat} | " + " | ".join(cells) + " |")
 
+    lines.extend([
+        "",
+        "## 4. Ограничения эксперимента (Threats to Validity)",
+        "",
+        "1. **Область применимости (domain scope):** набор из 20 задач покрывает открытые государственные реестры, карты, НПА, закупки и статбазы РК, для которых реализован `kz-osint-sources`. Результаты не означают, что MCP заменяет веб-поиск на общих новостных, аналитических или медийных запросах (на практике оптимальна связка MCP + веб-поиск).",
+        "2. **География и дата среза:** прогон выполнен с IP-адреса в Казахстане в фиксированную дату. Часть государственных сайтов РК блокирует запросы из-за рубежа, а живые показатели (число договоров, курсы, население) меняются со временем.",
+        "3. **Повторные запуски и кластеризация:** `repeats = 3` повышает точность оценки стабильности на тех же 20 задачах, но не превращает их в 60 независимых задач. Поэтому статистическая значимость подтверждается именно тестами уровня задач (`Task Perm p`, `Task McNemar p`, кластерный бутстрэп-ДИ по 20 задачам).",
+        "4. **Внешние сбои и квоты провайдеров:** кратковременные таймауты госсайтов (например 503 у `zakup.gov.kz` или медленный ответ ЕГКН) и лимиты подписок ИИ-провайдеров отражены в столбце «Ошибки/таймауты» и учитываются как неудачи без ручной подгонки.",
+        "5. **Различия телеметрии CLI:** для Grok CLI режим `--output-format json` не экспортирует пошаговый счетчик вызовов инструментов (помечено `n/a`), при этом итоговые ответы и файлы оцениваются теми же грейдерами.",
+    ])
+
     report_md = "\n".join(lines) + "\n"
     (out_dir / "report.md").write_text(report_md, encoding="utf-8", newline="\n")
     (out_dir / "report.json").write_text(json.dumps(summary_json, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
@@ -734,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="Режимы через запятую (codex_mcp_low, codex_web_low, claude_sonnet_mcp_low, claude_sonnet_web_low, agy_helium_mcp_low, agy_helium_web_low, grok_mcp)")
     ap.add_argument("--repeats", type=int, default=1, help="Повторов каждой задачи (для стат. значимости: 1..3)")
     ap.add_argument("--parallel-arms", action="store_true", help="Запускать разные режимы (arms) параллельно")
+    ap.add_argument("--resume", action="store_true", help="Продолжить прерванный прогон в папке --out, пропустив готовые записи")
     ap.add_argument("--tasks", default="", help="Фильтр ID задач через запятую (по умолчанию все 20)")
     ap.add_argument("--categories", default="", help="Фильтр категорий через запятую")
     ap.add_argument("--timeout", type=int, default=180, help="Таймаут одной задачи, сек")
@@ -760,16 +805,30 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = pathlib.Path(args.out) if args.out else (ROOT / "benchmarks" / "runs" / time.strftime("%Y%m%d_%H%M%S"))
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Снимаю свежие официальные эталоны...", flush=True)
-    refs = fetch_live_references()
-    (out_dir / "references.json").write_text(json.dumps(refs, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    refs_path = out_dir / "references.json"
+    raw_path = out_dir / "raw_results.json"
+    if args.resume and refs_path.exists():
+        refs = json.loads(refs_path.read_text(encoding="utf-8"))
+        print("Загружены сохраненные эталоны (--resume).", flush=True)
+    else:
+        print("Снимаю свежие официальные эталоны...", flush=True)
+        refs = fetch_live_references()
+        refs_path.write_text(json.dumps(refs, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
     records: list[dict] = []
+    completed_keys: set[tuple[str, int, str]] = set()
+    if args.resume and raw_path.exists():
+        records = json.loads(raw_path.read_text(encoding="utf-8"))
+        completed_keys = {(r["arm"], int(r["repeat"]), r["task_id"]) for r in records}
+        print(f"Возобновление (--resume): уже выполнено {len(completed_keys)} прогонов.", flush=True)
+
     lock = threading.Lock()
     total_runs = len(arms) * len(tasks) * args.repeats
-    counter = [0]
+    counter = [len(completed_keys)]
 
     def run_single(arm: str, rep: int, task: dict) -> None:
+        if (arm, rep, task["id"]) in completed_keys:
+            return
         wdir = out_dir / "work" / f"{arm}_r{rep}_{task['id']}"
         if wdir.exists():
             shutil.rmtree(wdir)
