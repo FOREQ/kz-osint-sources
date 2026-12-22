@@ -172,17 +172,20 @@ def search_contracts(
     enstru_code: str | None = None,
     sign_date_from: str | None = None,
     sign_date_to: str | None = None,
+    status_id: int | None = None,
     limit: int = 10,
     offset: int = 0,
-    ordering: str | None = "-sign_date",
+    ordering: str | None = "-id",
     filters: dict | None = None,
 ) -> dict:
     """Поиск договоров по организации (БИН или название), объявлению, дате или ЕНСТРУ.
     organization: БИН (12 цифр) или название организации (резолвится через search_organizations).
     role: "customer" (заказчик), "supplier" (поставщик) или "both" (обе роли сразу).
-    sign_date_from / sign_date_to: даты подписания в формате ГГГГ-ММ-ДД.
+    sign_date_from / sign_date_to: даты подписания в формате ГГГГ-ММ-ДД (работает для EGZ;
+    в системе SKK / Самрук-Казына поле sign_date часто null, не перебирайте даты в цикле).
+    ordering: по умолчанию "-id" (самые свежие договоры первыми).
     Контрольный запрос (22.12.2026): organization="941240000193" (Казахтелеком, id 36632):
-    как заказчик ~2 278 договоров, как поставщик ~221 336."""
+    как заказчик ~2 278 договоров (SKK, без sign_date/PDF), как поставщик ~221 336 (EGZ, с датами и PDF)."""
     f = dict(filters or {})
     if announcement_number:
         f["announcement_number"] = announcement_number
@@ -194,6 +197,8 @@ def search_contracts(
         f["sign_date__gte"] = sign_date_from
     if sign_date_to:
         f["sign_date__lte"] = sign_date_to
+    if status_id is not None:
+        f["status_id__in"] = [status_id]
 
     resolved = None
     if organization and customer_id is None and supplier_id is None:
@@ -220,6 +225,19 @@ def search_contracts(
     data = _page("contracts", None, limit, offset, ordering, f)
     if resolved is not None:
         data["organization"] = {"id": resolved["id"], "iin_bin": resolved.get("iin_bin"), "name": resolved.get("name")}
+    results = data.get("results") or []
+    if (sign_date_from or sign_date_to) and data.get("count") == 0:
+        data["note"] = (
+            "Фильтр по дате подписания вернул 0 записей. Не перебирайте даты в цикле: "
+            "у организаций системы SKK (Самрук-Казына) поле sign_date в публичном API не заполнено (null). "
+            "Вызовите search_contracts без sign_date_from/sign_date_to с ordering='-id' либо проверьте другую роль (supplier/customer)."
+        )
+    elif results and all(item.get("sign_date") is None for item in results):
+        data["note"] = (
+            "У возвращенных договоров поле sign_date не заполнено (обычно это система SKK / Самрук-Казына: "
+            "даты подписания и PDF-файлы в публичном API zakup.gov.kz отсутствуют). "
+            "Не фильтруйте по sign_date_from/to (вернет 0). Для договоров с PDF проверьте role='supplier' или госзакупки EGZ."
+        )
     return data
 
 
