@@ -126,7 +126,7 @@ kz-osint-sources/
 | `companies/elicense.py` | Электронное лицензирование | 1 | `elicense_find_licenses` |
 | `land/egkn_gov4c.py` | Публичная кадастровая карта ЕГКН | 6 | `egkn_search`, `egkn_get_parcel`, `egkn_parcels_at`, `egkn_parcels_at_xy`, `egkn_list_districts`, `egkn_wms_map_url` |
 | `land/aisgzk.py` | Кадастровая карта АИС ГЗК | 3 | `aisgzk_service_layers`, `aisgzk_layer_for_district`, `aisgzk_get_parcel` |
-| `procurement/zakup_gov_kz.py` | Единая платформа закупок | 9 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_dict_values` |
+| `procurement/zakup_gov_kz.py` | Единая платформа закупок | 11 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_search_contracts`, `zakup_get_contract`, `zakup_dict_values` |
 | `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
 | `law/zan_index.py` | Локальный индекс действующих НПА (снимок 21.12.2026) | 2 | `zan_find_npa`, `zan_index_info` |
 | `law/adilet.py` | Әділет | 3 | `adilet_url`, `adilet_parse_number`, `adilet_find_zan_id` |
@@ -161,7 +161,7 @@ kz-osint-sources/
 
 - **elicense.kz:** форма поиска закрыта капчей. `elicense_find_licenses` возвращает адрес и шаги для ручного поиска.
 - **Поиск объявлений Krisha:** закрыт проверкой браузера. `krisha_search_url` собирает адрес поиска, страницу открывают в браузере, а ее HTML передают в `krisha_parse_search_html`. Аналитика цен, просмотры и сравнение цены работают без браузера.
-- **Договоры на zakup.gov.kz:** `zakup_list_contracts` отдает только общий список по страницам, поиска по словам и организации у API нет. Договоры конкретной организации и их тексты смотрят на сайте.
+- **Договоры на zakup.gov.kz:** `zakup_search_contracts` ищет договоры по БИН/названию организации (`customer` / `supplier` / `both`), объявлению, дате и ЕНСТРУ, а `zakup_get_contract` отдает карточку и ссылки на PDF (`file`, `print_file`). Полнотекстового поиска по словам в договорах (`q`) у API нет.
 - **Hoster.kz WHOIS:** сайт прямо запрещает автоматический доступ, `hoster_whois` возвращает ссылку. Автоматически работают nic, ps и whois.kz.
 - **КГД без токена** и **data.egov.kz без ключа:** только вручную на сайте, там капча.
 - **Карта ЕГКН (map.gov4c.kz):** участок по 11-значному кадастровому номеру модуль берет сам (сессия карты и район из номера). Поиск по адресу/РКА и точка без `district_code` не работают: бэкенд без выбранного района отвечает пусто. Справочник районов работает всегда.

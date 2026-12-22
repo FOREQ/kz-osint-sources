@@ -7,8 +7,10 @@
 - постраничность: limit и offset, ответ {count, next, previous, facets, results};
 - сортировка: ordering, например ordering=-total_price;
 - API строгий: лишний параметр дает 400 "Unrecognized query parameters: ...".
-  У договоров (contracts) не принимаются q, search, supplier_bin,
-  customer_id__in, supplier_id__in, organizer_id__in;
+  У договоров (contracts) не принимается q, зато работают фильтры
+  customer_organization_id__in, supplier_organization_id__in, announcement_number,
+  contract_number, enstru_code, sign_date__gte/lte и карточка /public/contracts/<id>/
+  со ссылками file и print_file (PDF);
 - API медленный: отдельные ответы идут 10..40 секунд, таймаут ставить большой.
 Запросы описаны по наблюдению в браузере.
 """
@@ -132,11 +134,93 @@ def list_unreliable_suppliers(limit: int = 10, offset: int = 0) -> dict:
 def list_contracts(limit: int = 10, offset: int = 0, ordering: str | None = None,
                    filters: dict | None = None) -> dict:
     """Договоры. GET /api/core/api/public/contracts/?limit=&offset=
-    Поиска по словам нет (q дает 400). Фильтры по заказчику и поставщику
-    (customer_id__in, supplier_id__in, organizer_id__in) тоже дали 400.
-    В коде сайта встречаются sign_date__gte/lte, contract_status_id__in,
-    contract_price_with_vat__gte/lte, year_id__in; они не проверялись."""
+    Поиска по словам q нет (дает 400), но работают фильтры
+    customer_organization_id__in, supplier_organization_id__in, announcement_number,
+    contract_number, enstru_code, sign_date__gte/lte, contract_status_id__in,
+    contract_price_with_vat__gte/lte, year_id__in. Для поиска по БИН/названию
+    организации удобнее search_contracts()."""
     return _page("contracts", None, limit, offset, ordering, filters)
+
+
+def get_contract(contract_id: int) -> dict:
+    """Карточка договора. GET /api/core/api/public/contracts/<id>/
+    Содержит заказчика, поставщика, суммы, даты, статус, связанное объявление
+    и ссылки на файлы договора (file.file_url, print_file.file_url, report_file)."""
+    return _get(f"{PUBLIC}/contracts/{contract_id}/")
+
+
+def _resolve_org(organization: str) -> dict:
+    digits = "".join(ch for ch in organization if ch.isdigit())
+    res = search_organizations(organization, limit=10)
+    items = res.get("results") or []
+    if not items:
+        raise ValueError(f"Организация {organization!r} не найдена в zakup.gov.kz")
+    if len(digits) == 12:
+        for it in items:
+            if str(it.get("iin_bin") or "") == digits:
+                return it
+    return items[0]
+
+
+def search_contracts(
+    organization: str | None = None,
+    role: str = "customer",
+    customer_id: int | None = None,
+    supplier_id: int | None = None,
+    announcement_number: str | None = None,
+    contract_number: str | None = None,
+    enstru_code: str | None = None,
+    sign_date_from: str | None = None,
+    sign_date_to: str | None = None,
+    limit: int = 10,
+    offset: int = 0,
+    ordering: str | None = "-sign_date",
+    filters: dict | None = None,
+) -> dict:
+    """Поиск договоров по организации (БИН или название), объявлению, дате или ЕНСТРУ.
+    organization: БИН (12 цифр) или название организации (резолвится через search_organizations).
+    role: "customer" (заказчик), "supplier" (поставщик) или "both" (обе роли сразу).
+    sign_date_from / sign_date_to: даты подписания в формате ГГГГ-ММ-ДД.
+    Контрольный запрос (22.12.2026): organization="941240000193" (Казахтелеком, id 36632):
+    как заказчик ~2 278 договоров, как поставщик ~221 336."""
+    f = dict(filters or {})
+    if announcement_number:
+        f["announcement_number"] = announcement_number
+    if contract_number:
+        f["contract_number"] = contract_number
+    if enstru_code:
+        f["enstru_code"] = enstru_code
+    if sign_date_from:
+        f["sign_date__gte"] = sign_date_from
+    if sign_date_to:
+        f["sign_date__lte"] = sign_date_to
+
+    resolved = None
+    if organization and customer_id is None and supplier_id is None:
+        resolved = _resolve_org(organization)
+        org_id = resolved["id"]
+        if role == "both":
+            as_cust = _page("contracts", None, limit, offset, ordering, {**f, "customer_organization_id__in": [org_id]})
+            as_supp = _page("contracts", None, limit, offset, ordering, {**f, "supplier_organization_id__in": [org_id]})
+            return {
+                "organization": {"id": org_id, "iin_bin": resolved.get("iin_bin"), "name": resolved.get("name")},
+                "as_customer": as_cust,
+                "as_supplier": as_supp,
+            }
+        if role == "supplier":
+            supplier_id = org_id
+        else:
+            customer_id = org_id
+
+    if customer_id is not None:
+        f["customer_organization_id__in"] = [customer_id]
+    if supplier_id is not None:
+        f["supplier_organization_id__in"] = [supplier_id]
+
+    data = _page("contracts", None, limit, offset, ordering, f)
+    if resolved is not None:
+        data["organization"] = {"id": resolved["id"], "iin_bin": resolved.get("iin_bin"), "name": resolved.get("name")}
+    return data
 
 
 def dict_values(name: str) -> list | dict:

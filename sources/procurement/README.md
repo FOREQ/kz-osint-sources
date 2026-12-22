@@ -16,6 +16,8 @@
 | `search_organizations(query, ...)` | `GET /public/organizations/?q=` |
 | `list_unreliable_suppliers(limit, offset)` | `GET /public/rnus/list/` |
 | `list_contracts(limit, offset, ordering, filters)` | `GET /public/contracts/` |
+| `search_contracts(organization, role, ...)` | поиск организации, затем `GET /public/contracts/?customer_organization_id__in=...` или `supplier_organization_id__in=...`, `announcement_number`, `enstru_code`, `sign_date__gte/lte` |
+| `get_contract(contract_id)` | `GET /public/contracts/<id>/` (полная карточка и ссылки `file`, `print_file` на PDF) |
 | `dict_values(name)` | `GET /api/core/api/dicts/<name>/` |
 
 Общие правила API:
@@ -49,5 +51,5 @@
 Ограничения:
 - API медленный, отдельные ответы идут 10..40 секунд, таймаут в модуле 60 секунд;
 - лишний или неизвестный параметр дает 400 `Unrecognized query parameters`;
-- у договоров нет поиска по словам (`q` дает 400), фильтры `customer_id__in`, `supplier_id__in`, `organizer_id__in` тоже дали 400; работает только список по страницам. Договоры конкретной организации пока только через сайт;
+- у договоров нет полнотекстового поиска по словам (`q` дает 400), но работают фильтры `customer_organization_id__in`, `supplier_organization_id__in`, `announcement_number`, `contract_number`, `enstru_code`, `sign_date__gte/lte` и карточка `/public/contracts/<id>/` со ссылками `file.file_url` / `print_file.file_url` (проверено 22.12.2026: по Казахтелекому БИН 941240000193, id 36632 нашлись 2 278 договоров как заказчика и 221 336 как поставщика);
 - модуль написан по запросам, которые видны в браузере; перед первым использованием прогнать `python zakup_gov_kz.py` с обычного компьютера.
