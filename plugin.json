@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kz-osint",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Казахстанские открытые источники для проверки фактов: компании, земля, госзакупки, НПА (с офлайн-индексом zan.gov.kz), бюджет, статистика (Талдау, новый Талдау, AI TALDAU, БНС, Qamqor), экономика и домены .kz.",
   "repository": "https://github.com/FOREQ/kz-osint-sources",
   "extensions": {

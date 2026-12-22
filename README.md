@@ -240,12 +240,12 @@ python mcp/selfcheck.py kase nbk # только выбранные источн�
 
 На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
 
-Codex (`~/.codex/config.toml`):
+Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 113 функций в 26 инструментов по источникам, чтобы уложиться в лимит 32 инструментов ChatGPT Desktop / Codex):
 
 ```toml
 [mcp_servers.kz-osint]
 command = "/путь/к/kz-osint-sources/.venv/bin/python"
-args = ["/путь/к/kz-osint-sources/mcp/server.py"]
+args = ["/путь/к/kz-osint-sources/mcp/server.py", "--compact"]
 
 [mcp_servers.kz-osint.env]
 DATA_EGOV_API_KEY = ""

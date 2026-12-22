@@ -168,6 +168,7 @@ class MacOSSimulationTests(unittest.TestCase):
             self.assertEqual(codex_text.count("[mcp_servers.kz-osint]"), 1)
             codex_data = tomllib.loads(codex_text)
             self.assertEqual(codex_data.get("model"), "gpt-5")
+            self.assertEqual(codex_data["mcp_servers"]["kz-osint"]["args"][-1], "--compact")
             self.assertTrue(codex_data["mcp_servers"]["kz-osint"]["args"][0].endswith("/mcp/server.py"))
 
             # 4. Проверяем Grok TOML и навык SKILL.md
@@ -271,6 +272,57 @@ class MacOSSimulationTests(unittest.TestCase):
             names = {t["name"] for t in tools}
             for expected in ("zan_find_npa", "zan_get_npa_full_text", "kase_find_issuer", "nbk_current_base_rate", "egkn_get_parcel"):
                 self.assertIn(expected, names)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+
+    def test_mcp_stdio_compact_mode_under_32_tools(self) -> None:
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "mcp" / "server.py"), "--compact"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                           "clientInfo": {"name": "codex-compact-test", "version": "1.0"}},
+            }) + "\n")
+            proc.stdin.flush()
+            resp1 = json.loads(proc.stdout.readline())
+            self.assertEqual(resp1.get("id"), 1)
+
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+            proc.stdin.flush()
+            resp2 = json.loads(proc.stdout.readline())
+            tools = resp2["result"]["tools"]
+            self.assertLessEqual(len(tools), 32, f"Compact mode must fit <= 32 tools for Codex, got {len(tools)}")
+            names = {t["name"] for t in tools}
+            for expected in ("zan", "adilet", "kase", "zakup", "nbk", "egkn", "ai_taldau"):
+                self.assertIn(expected, names)
+
+            # Проверяем живой офлайн-вызов через компактный диспетчер
+            proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "zan", "arguments": {"action": "find_npa", "params": {"query": "прикреплен", "limit": 3}}},
+            }) + "\n")
+            proc.stdin.flush()
+            resp3 = json.loads(proc.stdout.readline())
+            self.assertEqual(resp3.get("id"), 3)
+            self.assertFalse(resp3["result"].get("isError"), f"Unexpected error: {resp3}")
+            body = json.dumps(resp3["result"], ensure_ascii=False)
+            self.assertIn("148575", body)
         finally:
             proc.terminate()
             try:

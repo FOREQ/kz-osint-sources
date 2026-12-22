@@ -4,7 +4,7 @@
     "kz-osint": {
       "type": "stdio",
       "command": "python3",
-      "args": ["${PLUGIN_ROOT}/mcp/server.py"],
+      "args": ["${PLUGIN_ROOT}/mcp/server.py", "--compact"],
       "cwd": "${PLUGIN_ROOT}",
       "env": {
         "DATA_EGOV_API_KEY": "",
