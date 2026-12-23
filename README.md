@@ -185,7 +185,7 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам пропишет путь к новому `.venv` прямо в его `mcp.json` и не создаст дубль в `config.toml` (плагин можно оставить включенным).
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 26 инструментов) и установит навык `kz-factcheck` в `~/.codex/skills/`.
 
 ### Установка из клона репозитория
 

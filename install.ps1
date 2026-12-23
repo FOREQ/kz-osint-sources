@@ -8,6 +8,9 @@
 )
 
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $StartTime = if ($env:KZ_OSINT_SETUP_T0) {
     try { [datetime]::Parse($env:KZ_OSINT_SETUP_T0) } catch { Get-Date }

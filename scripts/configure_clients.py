@@ -147,13 +147,13 @@ def update_toml_config(path: Path, python_cmd: str, server_args: list[str], dry_
     return str(path)
 
 
-def patch_codex_marketplace_plugins(home: Path, python_cmd: str, dry_run: bool) -> list[str]:
-    """Если в ChatGPT Desktop уже установлен плагин kz-osint-sources из маркетплейса,
-    подменяет command='python3' в его mcp.json на точный путь к .venv Python."""
+def restore_codex_marketplace_plugins(home: Path, dry_run: bool) -> list[str]:
+    """Возвращает command='python3' в кэше плагина маркетплейса, если прошлый запуск
+    записал туда абсолютный путь (ChatGPT Desktop не допускает абсолютные пути в plugin mcp.json)."""
     plugin_root = home / ".codex" / "plugins" / "cache" / "kz-osint-sources"
     if not plugin_root.exists():
         return []
-    patched: list[str] = []
+    restored: list[str] = []
     for mcp_file in sorted(plugin_root.rglob("mcp.json")):
         try:
             raw = mcp_file.read_text(encoding="utf-8-sig").strip()
@@ -164,26 +164,41 @@ def patch_codex_marketplace_plugins(home: Path, python_cmd: str, dry_run: bool) 
         if not isinstance(servers, dict) or "kz-osint" not in servers:
             continue
         entry = servers["kz-osint"]
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get("command") == "python3":
             continue
-        entry["command"] = python_cmd
+        entry["command"] = "python3"
         rendered = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         if not dry_run:
             mcp_file.write_text(rendered, encoding="utf-8", newline="\n")
-        patched.append(str(mcp_file))
-    return patched
+        restored.append(str(mcp_file))
+    return restored
 
 
-def remove_toml_section(path: Path, section_prefix: str, dry_run: bool) -> bool:
+def disable_codex_marketplace_plugin(path: Path, dry_run: bool) -> bool:
+    """Если в config.toml включен плагин kz-osint@kz-osint-sources, переводит его в enabled = false,
+    чтобы не было сломанного дубля рядом с рабочим [mcp_servers.kz-osint]."""
     if not path.exists():
         return False
-    existing = path.read_text(encoding="utf-8-sig")
-    cleaned = _strip_toml_section(existing, section_prefix)
-    if cleaned.strip() == existing.strip():
-        return False
-    if not dry_run:
-        path.write_text((cleaned + "\n") if cleaned.strip() else "", encoding="utf-8", newline="\n")
-    return True
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    out: list[str] = []
+    in_plugin = False
+    changed = False
+    header_re = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    for line in lines:
+        m = header_re.match(line)
+        if m:
+            sec = m.group(1).strip()
+            in_plugin = sec in ('plugins."kz-osint@kz-osint-sources"', "plugins.'kz-osint@kz-osint-sources'")
+            out.append(line)
+            continue
+        if in_plugin and re.match(r"^\s*enabled\s*=\s*true\s*$", line, re.I):
+            out.append("enabled = false")
+            changed = True
+            continue
+        out.append(line)
+    if changed and not dry_run:
+        path.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+    return changed
 
 
 def install_skill(repo_root: Path, dest_dir: Path, dry_run: bool) -> str | None:
@@ -237,27 +252,18 @@ def main(argv: list[str] | None = None) -> int:
             out = update_json_config(cfg, python_cmd, server_path, args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")
         elif name == "codex":
-            # Если плагин kz-osint-sources уже установлен из маркетплейса ChatGPT Desktop,
-            # объединяем оба способа: прописываем наш .venv Python прямо в mcp.json плагина
-            # и убираем дубль [mcp_servers.kz-osint] из config.toml.
-            patched_plugins = patch_codex_marketplace_plugins(home, python_cmd, args.dry_run)
-            if patched_plugins:
-                for p in patched_plugins:
-                    print(f"{prefix}OK codex plugin -> {p}")
-                if remove_toml_section(cfg, "mcp_servers.kz-osint", args.dry_run):
-                    print(f"{prefix}OK codex dedup  -> убран дубль [mcp_servers.kz-osint] из {cfg}")
-                print(
-                    "Плагин маркетплейса KZ OSINT Sources подключен к .venv (дублей нет). "
-                    "Оставьте его включенным во вкладке «Плагины» и перезапустите ChatGPT Desktop."
-                )
-            else:
-                # ChatGPT Desktop / Codex обрезает MCP-серверы на 32 инструментах:
-                # включаем --compact (26 инструментов по источникам = доступ ко всем 114 функциям).
-                out = update_toml_config(cfg, python_cmd, [server_path, "--compact"], args.dry_run)
-                print(f"{prefix}OK {name:12s} -> {out}")
-                sk = install_skill(repo_root, home / ".codex" / "skills", args.dry_run)
-                if sk:
-                    print(f"{prefix}OK codex skill  -> {sk}")
+            # Всегда подключаем рабочий [mcp_servers.kz-osint] в config.toml с точным путем к .venv
+            # и --compact (26 инструментов по источникам = доступ ко всем 114 функциям).
+            # В кэше плагина маркетплейса абсолютные пути не допускаются, поэтому восстанавливаем его
+            # при необходимости и отключаем дубль плагина в config.toml.
+            restore_codex_marketplace_plugins(home, args.dry_run)
+            if disable_codex_marketplace_plugin(cfg, args.dry_run):
+                print(f"{prefix}OK codex dedup  -> отключен дубль плагина kz-osint@kz-osint-sources в {cfg}")
+            out = update_toml_config(cfg, python_cmd, [server_path, "--compact"], args.dry_run)
+            print(f"{prefix}OK {name:12s} -> {out}")
+            sk = install_skill(repo_root, home / ".codex" / "skills", args.dry_run)
+            if sk:
+                print(f"{prefix}OK codex skill  -> {sk}")
         else:
             out = update_toml_config(cfg, python_cmd, [server_path], args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")

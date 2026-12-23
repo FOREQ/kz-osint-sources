@@ -213,7 +213,11 @@ class MacOSSimulationTests(unittest.TestCase):
                 r"C:\kz-osint-sources\.venv\Scripts\python.exe",
             )
 
-            # Проверяем объединение с плагином маркетплейса ChatGPT Desktop (без дубля)
+            # Проверяем дедупликацию при наличии плагина маркетплейса ChatGPT Desktop
+            codex_cfg.write_text(
+                '[plugins."kz-osint@kz-osint-sources"]\nenabled = true\n',
+                encoding="utf-8",
+            )
             plugin_mcp = fake_home / ".codex" / "plugins" / "cache" / "kz-osint-sources" / "kz-osint" / "1.0.2" / "mcp.json"
             plugin_mcp.parent.mkdir(parents=True, exist_ok=True)
             plugin_mcp.write_text(
@@ -221,7 +225,7 @@ class MacOSSimulationTests(unittest.TestCase):
                     "mcpServers": {
                         "kz-osint": {
                             "type": "stdio",
-                            "command": "python3",
+                            "command": r"C:\old\path\python.exe",
                             "args": ["${PLUGIN_ROOT}/mcp/server.py", "--compact"],
                         }
                     }
@@ -239,13 +243,14 @@ class MacOSSimulationTests(unittest.TestCase):
                 env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
-            patched = json.loads(plugin_mcp.read_text(encoding="utf-8"))
+            restored = json.loads(plugin_mcp.read_text(encoding="utf-8"))
+            self.assertEqual(restored["mcpServers"]["kz-osint"]["command"], "python3")
+            codex_after = tomllib.loads(codex_cfg.read_text(encoding="utf-8"))
             self.assertEqual(
-                patched["mcpServers"]["kz-osint"]["command"],
+                codex_after["mcp_servers"]["kz-osint"]["command"],
                 r"C:\kz-osint-sources\.venv\Scripts\python.exe",
             )
-            codex_after = tomllib.loads(codex_cfg.read_text(encoding="utf-8")) if codex_cfg.read_text(encoding="utf-8").strip() else {}
-            self.assertNotIn("kz-osint", codex_after.get("mcp_servers", {}))
+            self.assertFalse(codex_after["plugins"]["kz-osint@kz-osint-sources"]["enabled"])
 
     def test_manifests_valid_utf8_no_bom(self) -> None:
         manifests = [
