@@ -102,24 +102,58 @@ find_python() {
   return 1
 }
 
-if ! BASE_PYTHON="$(find_python)"; then
-  echo "Ошибка: не найден Python 3.10 или новее." >&2
-  if [ "$OS_NAME" = "Darwin" ]; then
-    echo "На macOS установите Python: brew install python   или с https://www.python.org/downloads/macos/" >&2
-  else
-    echo "На Linux установите Python: sudo apt install -y python3 python3-venv python3-pip" >&2
+find_uv() {
+  local cand
+  for cand in "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
+    if [ -x "$cand" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  if command -v uv >/dev/null 2>&1; then
+    command -v uv
+    return 0
   fi
-  exit 1
-fi
+  return 1
+}
 
-PY_VER="$("$BASE_PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")"
-echo "Python: $BASE_PYTHON ($PY_VER)"
+BASE_PYTHON=""
+UV_BIN=""
+if BASE_PYTHON="$(find_python)"; then
+  PY_VER="$("$BASE_PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")"
+  echo "Python: $BASE_PYTHON ($PY_VER)"
+else
+  if [ "$OFFLINE" -eq 1 ] || [ "$SKIP_VENV" -eq 1 ]; then
+    echo "Ошибка: не найден Python 3.10 или новее." >&2
+    if [ "$OS_NAME" = "Darwin" ]; then
+      echo "На macOS установите Python: brew install python   или с https://www.python.org/downloads/macos/" >&2
+    else
+      echo "На Linux установите Python: sudo apt install -y python3 python3-venv python3-pip" >&2
+    fi
+    exit 1
+  fi
+  if ! UV_BIN="$(find_uv)"; then
+    echo "Python 3.10+ не найден. Скачиваю портативный uv (без sudo и Homebrew)..."
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    UV_BIN="$(find_uv || true)"
+  fi
+  if [ -z "$UV_BIN" ]; then
+    echo "Ошибка: не удалось установить uv. Установите Python 3.12 с https://www.python.org/downloads/" >&2
+    exit 1
+  fi
+  echo "Использую uv: $UV_BIN (сам скачает Python 3.12 и пакеты)"
+fi
 
 if [ "$SKIP_VENV" -eq 1 ]; then
   VENV_PYTHON="$BASE_PYTHON"
 else
   VENV_DIR="$SCRIPT_DIR/.venv"
-  if [ ! -d "$VENV_DIR" ]; then
+  if [ -n "$UV_BIN" ]; then
+    if [ ! -x "$VENV_DIR/bin/python" ] && [ ! -x "$VENV_DIR/Scripts/python.exe" ]; then
+      echo "Создаю .venv с Python 3.12 через uv..."
+      "$UV_BIN" venv --python 3.12 "$VENV_DIR"
+    fi
+  elif [ ! -d "$VENV_DIR" ]; then
     echo "Создаю виртуальное окружение .venv..."
     "$BASE_PYTHON" -m venv "$VENV_DIR"
   fi
@@ -133,7 +167,11 @@ else
   fi
   if [ "$OFFLINE" -eq 0 ]; then
     echo "Устанавливаю зависимости из requirements.txt..."
-    "$VENV_PYTHON" -m pip install --disable-pip-version-check -q -r "$SCRIPT_DIR/requirements.txt"
+    if [ -n "$UV_BIN" ]; then
+      "$UV_BIN" pip install --python "$VENV_PYTHON" -q -r "$SCRIPT_DIR/requirements.txt"
+    else
+      "$VENV_PYTHON" -m pip install --disable-pip-version-check -q -r "$SCRIPT_DIR/requirements.txt"
+    fi
   fi
 fi
 

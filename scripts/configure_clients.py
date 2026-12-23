@@ -202,6 +202,16 @@ def main(argv: list[str] | None = None) -> int:
             srv_args = [server_path, "--compact"] if name == "codex" else [server_path]
             out = update_toml_config(cfg, python_cmd, srv_args, args.dry_run)
         print(f"{prefix}OK {name:12s} -> {out}")
+        if name == "codex":
+            sk = install_skill(repo_root, home / ".codex" / "skills", args.dry_run)
+            if sk:
+                print(f"{prefix}OK codex skill  -> {sk}")
+            plugin_cache = home / ".codex" / "plugins" / "cache" / "kz-osint-sources"
+            if plugin_cache.exists():
+                print(
+                    "Примечание: найден плагин kz-osint-sources из маркетплейса ChatGPT Desktop. "
+                    "Выключите его тумблер во вкладке «Плагины», чтобы не было дубля с [mcp_servers.kz-osint]."
+                )
         if name == "grok":
             sk = install_skill(repo_root, home / ".grok" / "skills", args.dry_run)
             if sk:

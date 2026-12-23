@@ -169,9 +169,25 @@ kz-osint-sources/
 
 ## Подключение
 
-Нужен Python 3.10 или новее.
+### Быстрая установка одной командой (даже без Git и без Python)
 
-### Быстрая установка одной командой
+Если на компьютере вообще нет ни Git, ни Python, скрипт сам скачает архив с GitHub, при необходимости поставит портативный `uv` (без прав администратора), развернет изолированный Python 3.12 + все зависимости в `.venv` и настроит ChatGPT Desktop / Codex, Claude Desktop, Antigravity и Grok.
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | iex
+```
+
+**macOS и Linux (Терминал):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
+```
+
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, выключите его тумблер во вкладке «Плагины», чтобы не было дубля с настроенным локальным сервером `kz-osint`.
+
+### Установка из клона репозитория
 
 **macOS и Linux (без PowerShell):**
 
@@ -181,7 +197,7 @@ cd kz-osint-sources
 bash install.sh
 ```
 
-Скрипт сам находит Python 3.10+ (включая Homebrew `/opt/homebrew/bin/python3` на Apple Silicon), создает `.venv`, ставит `requirements.txt` (вместе с `truststore` для системных сертификатов macOS), проверяет сервер и прописывает абсолютные пути без `~` в найденные клиенты (Claude Desktop, Antigravity, Codex, Grok). Чтобы сразу настроить конкретные клиенты: `bash install.sh --clients claude,codex`.
+Скрипт сам находит Python 3.10+ (включая Homebrew `/opt/homebrew/bin/python3` на Apple Silicon; если Python не найден, автоматически ставит портативный `uv` и Python 3.12), создает `.venv`, ставит `requirements.txt` (вместе с `truststore` для системных сертификатов macOS), проверяет сервер и прописывает абсолютные пути без `~` в найденные клиенты (Claude Desktop, Antigravity, Codex, Grok). Чтобы сразу настроить конкретные клиенты: `bash install.sh --clients claude,codex`.
 
 **Windows:**
 

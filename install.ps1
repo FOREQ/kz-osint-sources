@@ -37,31 +37,70 @@ function Find-Python310 {
     return $null
 }
 
-$BasePython = Find-Python310
-if (-not $BasePython) {
-    Write-Error "Не найден Python 3.10 или новее. Установите: winget install Python.Python.3.12"
-    exit 1
+function Find-Uv {
+    foreach ($cand in @(
+        (Join-Path $HOME ".local\bin\uv.exe"),
+        (Join-Path $HOME ".cargo\bin\uv.exe")
+    )) {
+        if (Test-Path $cand) { return $cand }
+    }
+    $found = Get-Command "uv" -ErrorAction SilentlyContinue
+    if ($found) { return $found.Source }
+    return $null
 }
 
-$PyVer = (& $BasePython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')").Trim()
-Write-Host "Python: $BasePython ($PyVer)"
+$BasePython = Find-Python310
+$UvExe = $null
+
+if (-not $BasePython) {
+    if ($Offline -or $SkipVenv) {
+        Write-Error "Не найден Python 3.10 или новее. Установите: winget install Python.Python.3.12"
+        exit 1
+    }
+    $UvExe = Find-Uv
+    if (-not $UvExe) {
+        Write-Host "Python 3.10+ не найден. Скачиваю портативный uv (без прав администратора)..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-RestMethod "https://astral.sh/uv/install.ps1" | Invoke-Expression
+        $UvExe = Find-Uv
+    }
+    if (-not $UvExe) {
+        Write-Error "Не удалось установить uv. Установите Python 3.12 вручную: https://www.python.org/downloads/windows/"
+        exit 1
+    }
+    Write-Host "Использую uv: $UvExe (сам скачает Python 3.12 и пакеты)"
+} else {
+    $PyVer = (& $BasePython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')").Trim()
+    Write-Host "Python: $BasePython ($PyVer)"
+}
 
 if ($SkipVenv) {
     $VenvPython = $BasePython
 } else {
     $VenvDir = Join-Path $RepoRoot ".venv"
-    if (-not (Test-Path $VenvDir)) {
-        Write-Host "Создаю виртуальное окружение .venv..."
-        & $BasePython -m venv $VenvDir
-    }
     $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-    if (-not (Test-Path $VenvPython)) {
-        Write-Error "Не найден интерпретатор $VenvPython"
-        exit 1
-    }
-    if (-not $Offline) {
-        Write-Host "Устанавливаю зависимости из requirements.txt..."
-        & $VenvPython -m pip install --disable-pip-version-check -q -r (Join-Path $RepoRoot "requirements.txt")
+    if ($UvExe) {
+        if (-not (Test-Path $VenvPython)) {
+            Write-Host "Создаю .venv с Python 3.12 через uv..."
+            & $UvExe venv --python 3.12 $VenvDir
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать .venv через uv" }
+        }
+        Write-Host "Устанавливаю зависимости из requirements.txt через uv..."
+        & $UvExe pip install --python $VenvPython -q -r (Join-Path $RepoRoot "requirements.txt")
+        if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
+    } else {
+        if (-not (Test-Path $VenvDir)) {
+            Write-Host "Создаю виртуальное окружение .venv..."
+            & $BasePython -m venv $VenvDir
+        }
+        if (-not (Test-Path $VenvPython)) {
+            Write-Error "Не найден интерпретатор $VenvPython"
+            exit 1
+        }
+        if (-not $Offline) {
+            Write-Host "Устанавливаю зависимости из requirements.txt..."
+            & $VenvPython -m pip install --disable-pip-version-check -q -r (Join-Path $RepoRoot "requirements.txt")
+        }
     }
 }
 
