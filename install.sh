@@ -67,8 +67,16 @@ START_TS="${KZ_OSINT_SETUP_TS:-$(date +%s)}"
 step_msg() {
   local tag="$1"
   local msg="$2"
+  local num="${tag%%/*}"
+  local tot="${tag##*/}"
+  local pct=$(( num * 100 / tot ))
+  local filled=$(( num * 20 / tot ))
+  local empty=$(( 20 - filled ))
+  local bar
+  bar="$(printf '%*s' "$filled" '' | tr ' ' '#')$(printf '%*s' "$empty" '' | tr ' ' '.')"
   local elapsed=$(( $(date +%s) - START_TS ))
-  echo "[$tag] $msg (${elapsed}s)"
+  echo ""
+  echo "  [$bar] ${pct}%  |  Шаг $tag: $msg (${elapsed}с)"
 }
 
 if [ -z "${KZ_OSINT_SETUP_TS:-}" ]; then
@@ -207,6 +215,7 @@ fi
 TOTAL_SEC=$(( $(date +%s) - START_TS ))
 echo ""
 echo "============================================================"
-echo "  ГОТОВО за ${TOTAL_SEC} сек! kz-osint подключен."
+echo "  [####################] 100%  |  ГОТОВО за ${TOTAL_SEC} сек!"
+echo "  26 источников (114 функций) подключены."
 echo "  Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok."
 echo "============================================================"

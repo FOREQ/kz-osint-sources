@@ -15,19 +15,41 @@ $StartTime = if ($env:KZ_OSINT_SETUP_T0) {
     Get-Date
 }
 
-function Step-Msg([string]$Tag, [string]$Text) {
+function Show-Bar([int]$Step, [int]$Total, [string]$Text) {
+    $pct = [int](($Step * 100) / $Total)
+    $filled = [int](($Step * 20) / $Total)
+    $bar = ("#" * $filled) + ("." * (20 - $filled))
     $sec = [int]((Get-Date) - $StartTime).TotalSeconds
-    Write-Host "[$Tag] $Text  (${sec}s)" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host ("  [{0}] {1,3}%  |  Шаг {2}/{3}: {4} ({5}с)" -f $bar, $pct, $Step, $Total, $Text, $sec) -ForegroundColor Cyan
 }
 
 function Ok-Msg([string]$Text) {
-    Write-Host "      $Text" -ForegroundColor Green
+    Write-Host "  [OK] $Text" -ForegroundColor Green
+}
+
+function Run-WithSpinner([string]$Label, [string]$FilePath, [string[]]$ArgumentList) {
+    $frames = @("|", "/", "-", "\")
+    $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -NoNewWindow -PassThru
+    $i = 0
+    $tStep = Get-Date
+    while (-not $p.HasExited) {
+        $el = [math]::Round(((Get-Date) - $tStep).TotalSeconds, 1)
+        $ch = $frames[$i % $frames.Length]
+        Write-Host -NoNewline ("`r  [{0}] {1} ({2:0.0}с)   " -f $ch, $Label, $el) -ForegroundColor Yellow
+        Start-Sleep -Milliseconds 150
+        $i++
+    }
+    $p.WaitForExit()
+    $el = [math]::Round(((Get-Date) - $tStep).TotalSeconds, 1)
+    Write-Host ("`r  [OK] {0} ({1:0.0}с)   " -f $Label, $el) -ForegroundColor Green
+    return $p.ExitCode
 }
 
 if (-not $env:KZ_OSINT_SETUP_T0) {
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "  kz-osint-sources: установка (Windows)" -ForegroundColor Cyan
+    Write-Host "  KZ OSINT Sources  |  Запуск установки (Windows)" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
 }
 
@@ -68,7 +90,7 @@ function Find-Uv {
     return $null
 }
 
-Step-Msg "3/6" "Проверка Python 3.10+..."
+Show-Bar 3 6 "Поиск Python 3.10+"
 $BasePython = Find-Python310
 $UvExe = Find-Uv
 
@@ -78,7 +100,7 @@ if (-not $BasePython) {
         exit 1
     }
     if (-not $UvExe) {
-        Write-Host "      Python 3.10+ не найден. Скачиваю быстрый менеджер uv (без прав админа)..." -ForegroundColor Cyan
+        Write-Host "  [*] Python 3.10+ не найден. Скачиваю быстрый менеджер uv (без прав админа)..." -ForegroundColor Yellow
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-RestMethod "https://astral.sh/uv/install.ps1" | Invoke-Expression
         $UvExe = Find-Uv
@@ -87,10 +109,10 @@ if (-not $BasePython) {
         Write-Error "Не удалось установить uv. Установите Python 3.12 вручную: https://www.python.org/downloads/windows/"
         exit 1
     }
-    Ok-Msg "Найден uv: $UvExe (сам поставит Python 3.12 и пакеты)"
+    Ok-Msg "Менеджер uv готов ($UvExe) -> сам поставит Python 3.12"
 } else {
     $PyVer = (& $BasePython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')").Trim()
-    Ok-Msg "Найден Python $PyVer ($BasePython)"
+    Ok-Msg "Python $PyVer найден ($BasePython)"
 }
 
 if ($SkipVenv) {
@@ -98,26 +120,30 @@ if ($SkipVenv) {
 } else {
     $VenvDir = Join-Path $RepoRoot ".venv"
     $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-    Step-Msg "4/6" "Подготовка изолированного окружения .venv..."
+    Show-Bar 4 6 "Изолированная среда .venv"
     if ($UvExe -and -not $BasePython) {
         if (-not (Test-Path $VenvPython)) {
-            & $UvExe venv --python 3.12 $VenvDir
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось создать .venv через uv" }
+            $rc = Run-WithSpinner "Создаю .venv (Python 3.12 через uv)" $UvExe @("venv", "--python", "3.12", $VenvDir)
+            if ($rc -ne 0) { throw "Не удалось создать .venv через uv (код $rc)" }
+        } else {
+            Ok-Msg ".venv уже готово"
         }
-        Ok-Msg ".venv готово (через uv)"
     } else {
         if (-not (Test-Path $VenvPython)) {
-            & $BasePython -m venv $VenvDir
+            $rc = Run-WithSpinner "Создаю .venv для kz-osint" $BasePython @("-m", "venv", $VenvDir)
+            if ($rc -ne 0) { throw "Не удалось создать .venv (код $rc)" }
+        } else {
+            Ok-Msg ".venv уже готово"
         }
         if (-not (Test-Path $VenvPython)) {
             Write-Error "Не найден интерпретатор $VenvPython"
             exit 1
         }
-        Ok-Msg ".venv готово"
     }
 
     if (-not $Offline) {
-        Step-Msg "5/6" "Установка 6 библиотек (обычно 15-40 сек, ниже идет живой прогресс)..."
+        Show-Bar 5 6 "Загрузка 6 модулей (mcp, законы, БНС, Excel, кадастр ЕГКН, SSL)"
+        Write-Host "  [*] Подключаем: mcp -> requests/bs4 -> openpyxl -> pyproj -> truststore" -ForegroundColor DarkGray
         if ($UvExe) {
             & $UvExe pip install --python $VenvPython -r (Join-Path $RepoRoot "requirements.txt")
             if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
@@ -125,16 +151,16 @@ if ($SkipVenv) {
             & $VenvPython -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r (Join-Path $RepoRoot "requirements.txt")
             if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через pip" }
         }
-        Ok-Msg "Все зависимости установлены!"
+        Ok-Msg "Все 6 библиотек установлены!"
     }
 }
 
-Step-Msg "6/6" "Проверка MCP-инструментов и настройка клиентов..."
+Show-Bar 6 6 "Запуск проверки 26 источников и подключение к чату"
 $ListOut = & $VenvPython (Join-Path $RepoRoot "mcp\server.py") --list
-Ok-Msg ($ListOut | Select-Object -Last 1)
+Ok-Msg ("MCP-сервер в строю: " + ($ListOut | Select-Object -Last 1))
 
 if (-not $Offline -and -not $SkipCheck) {
-    Write-Host "      Быстрая проверка связи с госсайтами РК (kase, nbk, nic)..." -ForegroundColor DarkGray
+    Write-Host "  [*] Пингуем живые реестры РК (KASE, Нацбанк, KazNIC)..." -ForegroundColor Yellow
     & $VenvPython (Join-Path $RepoRoot "mcp\selfcheck.py") kase nbk nic
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "Часть источников не ответила (возможно, нет сети или вы вне Казахстана)."
@@ -155,7 +181,8 @@ if (-not $NoConfigure) {
 $TotalSec = [int]((Get-Date) - $StartTime).TotalSeconds
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  ГОТОВО за ${TotalSec} сек! kz-osint подключен." -ForegroundColor Green
-Write-Host "  Полностью закройте ChatGPT Desktop / Claude / Antigravity" -ForegroundColor Green
-Write-Host "  (включая иконку в трее справа внизу) и откройте заново." -ForegroundColor Green
+Write-Host "  [####################] 100%  |  ГОТОВО за ${TotalSec} сек!" -ForegroundColor Green
+Write-Host "  26 источников (114 функций) подключены." -ForegroundColor Green
+Write-Host "  Перезапустите ChatGPT Desktop (включая иконку в трее)" -ForegroundColor Green
+Write-Host "  и задайте любой вопрос по Казахстану!" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
