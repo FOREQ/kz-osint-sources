@@ -185,7 +185,7 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, выключите его тумблер во вкладке «Плагины», чтобы не было дубля с настроенным локальным сервером `kz-osint`.
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам пропишет путь к новому `.venv` прямо в его `mcp.json` и не создаст дубль в `config.toml` (плагин можно оставить включенным).
 
 ### Установка из клона репозитория
 
