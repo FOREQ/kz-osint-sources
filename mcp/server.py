@@ -426,6 +426,8 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "text": ("query", "q", "address"),
     "question": ("query", "q", "text", "prompt"),
     "query": ("q", "text"),
+    "param": ("indicator", "metric", "name", "type"),
+    "title_contains": ("query", "q"),
 }
 
 
