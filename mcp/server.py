@@ -430,7 +430,9 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    sig_params = set(inspect.signature(wrapper).parameters)
+    sig = inspect.signature(wrapper)
+    sig_params = set(sig.parameters)
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
     out = dict(call_args)
     for target, aliases in _COMPACT_PARAM_ALIASES.items():
         if target in sig_params and target not in out:
@@ -438,6 +440,10 @@ def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typ
                 if alias in out and alias not in sig_params:
                     out[target] = out.pop(alias)
                     break
+    if not has_var_kw:
+        extra = sorted(k for k in out if k not in sig_params)
+        if extra:
+            raise TypeError(f"неизвестные параметры: {', '.join(extra)}")
     return out
 
 

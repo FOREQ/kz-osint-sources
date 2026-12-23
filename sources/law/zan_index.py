@@ -176,7 +176,8 @@ def _light_stem(word: str) -> str:
 def find_npa(query: str, act_types: list[str] | str | None = None,
              include_intl: bool = True, date_from: str | None = None,
              date_to: str | None = None, limit: int = 20,
-             language: str = "rus") -> list[dict]:
+             language: str = "rus",
+             status: list[str] | str | None = None) -> list[dict]:
     """Офлайн-поиск по индексу.
 
     query: слова через пробел. Сначала ищет точное совпадение всех слов в названии
@@ -184,10 +185,18 @@ def find_npa(query: str, act_types: list[str] | str | None = None,
     «прикрепление к поликлинике»), автоматически переходит к поиску по основам слов
     и синонимам.
     act_types: коды видов, например ["ЗАК", "ПРИК", "ПРАВ"].
+    status: опционально; индекс содержит только действующие НПА (new/действующий),
+    а при запросе утративших силу (lost/утративший) автоматически обращается к zan.search_npa.
     Ответ: список карточек, сначала наиболее релевантные и новые. Полный текст:
     zan_gov_kz.get_npa_full_text(card["id"]).
     """
     _ = language  # индекс на русском; принимаем параметр, чтобы клиенты не падали с TypeError
+    if status is not None:
+        st_list = [status] if isinstance(status, str) else list(status)
+        st_joined = " ".join(str(s).lower() for s in st_list)
+        if any(k in st_joined for k in ("lost", "утрат", "недейств", "отмен", "repeal")):
+            res = zan.search_npa(query=query, status=st_list, limit=limit)
+            return res.get("items") or []
     words = [w.lower() for w in (query or "").split() if w.strip()]
     if isinstance(act_types, str):
         want = {act_types.strip()} if act_types.strip() else set()
