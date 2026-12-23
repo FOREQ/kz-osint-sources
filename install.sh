@@ -63,7 +63,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-echo "=== kz-osint-sources: установка ($OS_NAME / $ARCH_NAME) ==="
+START_TS="${KZ_OSINT_SETUP_TS:-$(date +%s)}"
+step_msg() {
+  local tag="$1"
+  local msg="$2"
+  local elapsed=$(( $(date +%s) - START_TS ))
+  echo "[$tag] $msg (${elapsed}s)"
+}
+
+if [ -z "${KZ_OSINT_SETUP_TS:-}" ]; then
+  echo "=== kz-osint-sources: установка ($OS_NAME / $ARCH_NAME) ==="
+fi
 
 is_good_python() {
   local cand="$1"
@@ -117,11 +127,12 @@ find_uv() {
   return 1
 }
 
+step_msg "3/6" "Проверка Python 3.10+..."
 BASE_PYTHON=""
-UV_BIN=""
+UV_BIN="$(find_uv || true)"
 if BASE_PYTHON="$(find_python)"; then
   PY_VER="$("$BASE_PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")"
-  echo "Python: $BASE_PYTHON ($PY_VER)"
+  echo "      Python: $BASE_PYTHON ($PY_VER)"
 else
   if [ "$OFFLINE" -eq 1 ] || [ "$SKIP_VENV" -eq 1 ]; then
     echo "Ошибка: не найден Python 3.10 или новее." >&2
@@ -132,8 +143,8 @@ else
     fi
     exit 1
   fi
-  if ! UV_BIN="$(find_uv)"; then
-    echo "Python 3.10+ не найден. Скачиваю портативный uv (без sudo и Homebrew)..."
+  if [ -z "$UV_BIN" ]; then
+    echo "      Python 3.10+ не найден. Скачиваю быстрый менеджер uv (без sudo и Homebrew)..."
     curl -LsSf https://astral.sh/uv/install.sh | sh
     UV_BIN="$(find_uv || true)"
   fi
@@ -141,20 +152,19 @@ else
     echo "Ошибка: не удалось установить uv. Установите Python 3.12 с https://www.python.org/downloads/" >&2
     exit 1
   fi
-  echo "Использую uv: $UV_BIN (сам скачает Python 3.12 и пакеты)"
+  echo "      Использую uv: $UV_BIN (сам скачает Python 3.12 и пакеты)"
 fi
 
 if [ "$SKIP_VENV" -eq 1 ]; then
   VENV_PYTHON="$BASE_PYTHON"
 else
   VENV_DIR="$SCRIPT_DIR/.venv"
-  if [ -n "$UV_BIN" ]; then
+  step_msg "4/6" "Подготовка изолированного окружения .venv..."
+  if [ -n "$UV_BIN" ] && [ -z "$BASE_PYTHON" ]; then
     if [ ! -x "$VENV_DIR/bin/python" ] && [ ! -x "$VENV_DIR/Scripts/python.exe" ]; then
-      echo "Создаю .venv с Python 3.12 через uv..."
       "$UV_BIN" venv --python 3.12 "$VENV_DIR"
     fi
   elif [ ! -d "$VENV_DIR" ]; then
-    echo "Создаю виртуальное окружение .venv..."
     "$BASE_PYTHON" -m venv "$VENV_DIR"
   fi
   if [ -x "$VENV_DIR/bin/python" ]; then
@@ -165,27 +175,28 @@ else
     echo "Ошибка: не найден интерпретатор внутри $VENV_DIR" >&2
     exit 1
   fi
+  echo "      .venv готово."
   if [ "$OFFLINE" -eq 0 ]; then
-    echo "Устанавливаю зависимости из requirements.txt..."
+    step_msg "5/6" "Установка 6 библиотек (обычно 15-40 сек, ниже идет живой прогресс)..."
     if [ -n "$UV_BIN" ]; then
-      "$UV_BIN" pip install --python "$VENV_PYTHON" -q -r "$SCRIPT_DIR/requirements.txt"
+      "$UV_BIN" pip install --python "$VENV_PYTHON" -r "$SCRIPT_DIR/requirements.txt"
     else
-      "$VENV_PYTHON" -m pip install --disable-pip-version-check -q -r "$SCRIPT_DIR/requirements.txt"
+      "$VENV_PYTHON" -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r "$SCRIPT_DIR/requirements.txt"
     fi
+    echo "      Все зависимости установлены."
   fi
 fi
 
-echo "Проверяю список MCP-инструментов..."
+step_msg "6/6" "Проверка MCP-инструментов и настройка клиентов..."
 TOOL_SUMMARY="$("$VENV_PYTHON" "$SCRIPT_DIR/mcp/server.py" --list | tail -n 1)"
-echo "$TOOL_SUMMARY"
+echo "      $TOOL_SUMMARY"
 
 if [ "$OFFLINE" -eq 0 ] && [ "$SKIP_CHECK" -eq 0 ]; then
-  echo "Быстрая проверка сети (kase, nbk, nic)..."
+  echo "      Быстрая проверка сети (kase, nbk, nic)..."
   "$VENV_PYTHON" "$SCRIPT_DIR/mcp/selfcheck.py" kase nbk nic || echo "Предупреждение: часть источников не ответила (возможно, вы вне Казахстана или нет сети)."
 fi
 
 if [ "$DO_CONFIGURE" -eq 1 ]; then
-  echo "Настраиваю MCP-клиенты (--clients $CLIENTS)..."
   CFG_ARGS=(--repo "$SCRIPT_DIR" --python "$VENV_PYTHON" --clients "$CLIENTS")
   if [ "$DRY_RUN" -eq 1 ]; then
     CFG_ARGS+=(--dry-run)
@@ -193,4 +204,9 @@ if [ "$DO_CONFIGURE" -eq 1 ]; then
   KZ_OSINT_OS="$OS_NAME" "$VENV_PYTHON" "$SCRIPT_DIR/scripts/configure_clients.py" "${CFG_ARGS[@]}"
 fi
 
-echo "Готово. Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok, чтобы подхватить kz-osint."
+TOTAL_SEC=$(( $(date +%s) - START_TS ))
+echo ""
+echo "============================================================"
+echo "  ГОТОВО за ${TOTAL_SEC} сек! kz-osint подключен."
+echo "  Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok."
+echo "============================================================"

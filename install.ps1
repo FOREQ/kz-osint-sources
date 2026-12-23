@@ -9,8 +9,27 @@
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$StartTime = if ($env:KZ_OSINT_SETUP_T0) {
+    try { [datetime]::Parse($env:KZ_OSINT_SETUP_T0) } catch { Get-Date }
+} else {
+    Get-Date
+}
 
-Write-Host "=== kz-osint-sources: установка (Windows) ==="
+function Step-Msg([string]$Tag, [string]$Text) {
+    $sec = [int]((Get-Date) - $StartTime).TotalSeconds
+    Write-Host "[$Tag] $Text  (${sec}s)" -ForegroundColor Yellow
+}
+
+function Ok-Msg([string]$Text) {
+    Write-Host "      $Text" -ForegroundColor Green
+}
+
+if (-not $env:KZ_OSINT_SETUP_T0) {
+    Write-Host ""
+    Write-Host "============================================================" -ForegroundColor Cyan
+    Write-Host "  kz-osint-sources: установка (Windows)" -ForegroundColor Cyan
+    Write-Host "============================================================" -ForegroundColor Cyan
+}
 
 function Find-Python310 {
     $candidates = @()
@@ -49,17 +68,17 @@ function Find-Uv {
     return $null
 }
 
+Step-Msg "3/6" "Проверка Python 3.10+..."
 $BasePython = Find-Python310
-$UvExe = $null
+$UvExe = Find-Uv
 
 if (-not $BasePython) {
     if ($Offline -or $SkipVenv) {
         Write-Error "Не найден Python 3.10 или новее. Установите: winget install Python.Python.3.12"
         exit 1
     }
-    $UvExe = Find-Uv
     if (-not $UvExe) {
-        Write-Host "Python 3.10+ не найден. Скачиваю портативный uv (без прав администратора)..."
+        Write-Host "      Python 3.10+ не найден. Скачиваю быстрый менеджер uv (без прав админа)..." -ForegroundColor Cyan
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-RestMethod "https://astral.sh/uv/install.ps1" | Invoke-Expression
         $UvExe = Find-Uv
@@ -68,10 +87,10 @@ if (-not $BasePython) {
         Write-Error "Не удалось установить uv. Установите Python 3.12 вручную: https://www.python.org/downloads/windows/"
         exit 1
     }
-    Write-Host "Использую uv: $UvExe (сам скачает Python 3.12 и пакеты)"
+    Ok-Msg "Найден uv: $UvExe (сам поставит Python 3.12 и пакеты)"
 } else {
     $PyVer = (& $BasePython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')").Trim()
-    Write-Host "Python: $BasePython ($PyVer)"
+    Ok-Msg "Найден Python $PyVer ($BasePython)"
 }
 
 if ($SkipVenv) {
@@ -79,37 +98,43 @@ if ($SkipVenv) {
 } else {
     $VenvDir = Join-Path $RepoRoot ".venv"
     $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-    if ($UvExe) {
+    Step-Msg "4/6" "Подготовка изолированного окружения .venv..."
+    if ($UvExe -and -not $BasePython) {
         if (-not (Test-Path $VenvPython)) {
-            Write-Host "Создаю .venv с Python 3.12 через uv..."
             & $UvExe venv --python 3.12 $VenvDir
             if ($LASTEXITCODE -ne 0) { throw "Не удалось создать .venv через uv" }
         }
-        Write-Host "Устанавливаю зависимости из requirements.txt через uv..."
-        & $UvExe pip install --python $VenvPython -q -r (Join-Path $RepoRoot "requirements.txt")
-        if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
+        Ok-Msg ".venv готово (через uv)"
     } else {
-        if (-not (Test-Path $VenvDir)) {
-            Write-Host "Создаю виртуальное окружение .venv..."
+        if (-not (Test-Path $VenvPython)) {
             & $BasePython -m venv $VenvDir
         }
         if (-not (Test-Path $VenvPython)) {
             Write-Error "Не найден интерпретатор $VenvPython"
             exit 1
         }
-        if (-not $Offline) {
-            Write-Host "Устанавливаю зависимости из requirements.txt..."
-            & $VenvPython -m pip install --disable-pip-version-check -q -r (Join-Path $RepoRoot "requirements.txt")
+        Ok-Msg ".venv готово"
+    }
+
+    if (-not $Offline) {
+        Step-Msg "5/6" "Установка 6 библиотек (обычно 15-40 сек, ниже идет живой прогресс)..."
+        if ($UvExe) {
+            & $UvExe pip install --python $VenvPython -r (Join-Path $RepoRoot "requirements.txt")
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
+        } else {
+            & $VenvPython -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r (Join-Path $RepoRoot "requirements.txt")
+            if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через pip" }
         }
+        Ok-Msg "Все зависимости установлены!"
     }
 }
 
-Write-Host "Проверяю список MCP-инструментов..."
+Step-Msg "6/6" "Проверка MCP-инструментов и настройка клиентов..."
 $ListOut = & $VenvPython (Join-Path $RepoRoot "mcp\server.py") --list
-Write-Host ($ListOut | Select-Object -Last 1)
+Ok-Msg ($ListOut | Select-Object -Last 1)
 
 if (-not $Offline -and -not $SkipCheck) {
-    Write-Host "Быстрая проверка сети (kase, nbk, nic)..."
+    Write-Host "      Быстрая проверка связи с госсайтами РК (kase, nbk, nic)..." -ForegroundColor DarkGray
     & $VenvPython (Join-Path $RepoRoot "mcp\selfcheck.py") kase nbk nic
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "Часть источников не ответила (возможно, нет сети или вы вне Казахстана)."
@@ -117,7 +142,6 @@ if (-not $Offline -and -not $SkipCheck) {
 }
 
 if (-not $NoConfigure) {
-    Write-Host "Настраиваю MCP-клиенты (--clients $Clients)..."
     $CfgArgs = @(
         (Join-Path $RepoRoot "scripts\configure_clients.py"),
         "--repo", $RepoRoot,
@@ -128,4 +152,10 @@ if (-not $NoConfigure) {
     & $VenvPython @CfgArgs
 }
 
-Write-Host "Готово. Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok, чтобы подхватить kz-osint."
+$TotalSec = [int]((Get-Date) - $StartTime).TotalSeconds
+Write-Host ""
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host "  ГОТОВО за ${TotalSec} сек! kz-osint подключен." -ForegroundColor Green
+Write-Host "  Полностью закройте ChatGPT Desktop / Claude / Antigravity" -ForegroundColor Green
+Write-Host "  (включая иконку в трее справа внизу) и откройте заново." -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor Green

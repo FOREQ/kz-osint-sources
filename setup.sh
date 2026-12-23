@@ -5,6 +5,9 @@
 
 set -eu
 
+START_TS="$(date +%s)"
+export KZ_OSINT_SETUP_TS="$START_TS"
+
 INSTALL_DIR="${KZ_OSINT_DIR:-$HOME/kz-osint-sources}"
 TAR_URL="https://github.com/FOREQ/kz-osint-sources/archive/refs/heads/main.tar.gz"
 TMP_ROOT="$(mktemp -d 2>/dev/null || mktemp -d -t kz-osint)"
@@ -13,12 +16,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== kz-osint-sources: быстрая установка ==="
+echo ""
+echo "============================================================"
+echo "  kz-osint-sources: быстрая установка"
+echo "============================================================"
 echo "Папка установки: $INSTALL_DIR"
-echo "Скачиваю последнюю версию с GitHub..."
-curl -fsSL "$TAR_URL" -o "$TMP_ROOT/main.tar.gz"
+echo ""
 
-echo "Распаковываю архив..."
+echo "[1/6] Скачиваю последнюю версию с GitHub..."
+curl -fL --progress-bar "$TAR_URL" -o "$TMP_ROOT/main.tar.gz"
+echo "      Архив загружен."
+
+echo "[2/6] Распаковываю архив..."
 tar -xzf "$TMP_ROOT/main.tar.gz" -C "$TMP_ROOT"
 EXTRACTED="$TMP_ROOT/kz-osint-sources-main"
 if [ ! -d "$EXTRACTED" ]; then
@@ -27,7 +36,6 @@ if [ ! -d "$EXTRACTED" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-# Обновляем файлы репозитория, сохраняя существующее .venv
 for item in "$EXTRACTED"/* "$EXTRACTED"/.[!.]*; do
   [ -e "$item" ] || continue
   base="$(basename "$item")"
@@ -35,5 +43,6 @@ for item in "$EXTRACTED"/* "$EXTRACTED"/.[!.]*; do
   rm -rf "$INSTALL_DIR/$base"
   mv "$item" "$INSTALL_DIR/$base"
 done
+echo "      Распаковано."
 
 exec bash "$INSTALL_DIR/install.sh" "$@"
