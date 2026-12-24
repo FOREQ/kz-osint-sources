@@ -23,11 +23,24 @@ def _get(path: str, params: dict | None = None):
     return r.json()
 
 
-def list_issuers() -> list[dict]:
-    """Все листинговые компании (около 360). Поля: code, full_name_ru,
-    short_name_ru, website_ru, is_financial, sec_count, capitalization,
-    capitalization_usd, list_category, lei и др. БИН в ответе нет."""
-    return _get("/api/companies/issuers")
+def list_issuers(limit: int = 50, raw: bool = False) -> list[dict]:
+    """Листинговые компании KASE (всего около 360).
+    По умолчанию возвращает компактный список (limit=50); передайте limit=0 или raw=True для полного списка.
+    Для поиска конкретной компании используйте find_issuer(query)."""
+    items = _get("/api/companies/issuers")
+    if raw:
+        return items[:limit] if limit and limit > 0 else items
+    slim = [
+        {
+            "code": it.get("code"),
+            "name": it.get("full_name_ru") or it.get("short_name_ru"),
+            "is_financial": it.get("is_financial"),
+            "list_category": it.get("list_category"),
+            "capitalization_kzt": it.get("capitalization"),
+        }
+        for it in items
+    ]
+    return slim[:limit] if limit and limit > 0 else slim
 
 
 def find_issuer(query: str) -> list[dict]:
@@ -35,7 +48,7 @@ def find_issuer(query: str) -> list[dict]:
     как и на сайте: API отдает весь список одним ответом."""
     q = query.strip().lower()
     out = []
-    for it in list_issuers():
+    for it in _get("/api/companies/issuers"):
         names = " ".join(
             str(it.get(k) or "")
             for k in ("code", "full_name_ru", "short_name_ru", "full_name_en",
@@ -120,11 +133,16 @@ def get_shareholders(code: str, page: int = 1) -> dict:
     }
 
 
-def get_fin_data(code: str) -> list[dict]:
-    """Финансовые показатели по периодам (около 100 записей у крупных АО):
-    change_date, units (thnd), currency, net_profit, gross_income,
-    own_capital, volume_sale, aggregate_assets, total_liabilities и др."""
-    return _get(f"/api/companies/fin-data/{code}")
+def get_fin_data(code: str, limit: int = 12, raw: bool = False) -> list[dict]:
+    """Финансовые показатели по периодам (change_date, units, currency, net_profit,
+    gross_income, own_capital, volume_sale, aggregate_assets, total_liabilities и др.).
+    По умолчанию возвращает последние limit=12 периодов (свежие сверху); для всей истории
+    передайте limit=0 или raw=True."""
+    items = _get(f"/api/companies/fin-data/{code}")
+    if raw or not isinstance(items, list):
+        return items
+    ordered = sorted(items, key=lambda x: str(x.get("change_date") or ""), reverse=True)
+    return ordered[:limit] if limit and limit > 0 else ordered
 
 
 def get_profiles(code: str) -> dict:
@@ -132,15 +150,29 @@ def get_profiles(code: str) -> dict:
     return _get(f"/api/companies/issuers/{code}/profiles")
 
 
-def get_documents(code: str, language: str = "ru") -> list[dict]:
+def get_documents(code: str, language: str = "ru", limit: int = 20,
+                  year: int | None = None, query: str | None = None) -> list[dict]:
     """Раскрытие информации: отчетность, корпоративные события, проспекты,
     протоколы. Поля: name, link (путь к файлу на kase.kz), date0, year,
-    category_name. Запрос: GET /api/companies/documents?language=ru&org_code=KZTK"""
+    category_name. По умолчанию возвращает последние limit=20 документов (можно
+    фильтровать по year и подстроке query в названии/категории; limit=0 вернет все).
+    Запрос: GET /api/companies/documents?language=ru&org_code=KZTK"""
     docs = _get("/api/companies/documents", {"language": language, "org_code": code})
+    out = []
+    q_low = (query or "").strip().lower()
     for d in docs:
-        if d.get("link", "").startswith("/"):
-            d["link"] = BASE + d["link"]
-    return docs
+        if year is not None and str(d.get("year") or "") != str(year):
+            continue
+        if q_low:
+            hay = f"{d.get('name') or ''} {d.get('category_name') or ''}".lower()
+            if q_low not in hay:
+                continue
+        item = dict(d)
+        if str(item.get("link") or "").startswith("/"):
+            item["link"] = BASE + item["link"]
+        out.append(item)
+    out.sort(key=lambda x: str(x.get("date0") or x.get("year") or ""), reverse=True)
+    return out[:limit] if limit and limit > 0 else out
 
 
 def get_securities(code: str) -> list[dict]:

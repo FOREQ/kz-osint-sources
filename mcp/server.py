@@ -81,8 +81,10 @@ SOURCES: list[Source] = [
             "get_profiles", "get_documents", "get_securities", "get_news"),
            "Только компании с листингом на бирже. БИН в ответах нет, связывать по названию."),
     Source("companies", "dfo_opi", "dfo", "https://opi.dfo.kz/ru/opi", "Депозитарий финансовой отчетности",
-           ("find_company", "get_report_types", "get_reports", "get_report_sections",
-            "get_profile_page", "company_reports")),
+           ("get_financials", "find_company", "get_report_types", "get_reports",
+            "get_report_sections", "get_profile_page", "company_reports"),
+           "Для выручки, прибыли, активов, налогов и штата за все доступные годы сразу вызывайте "
+           "get_financials по БИН или названию (отвечает за <1с, цифры в тыс. тенге)."),
     Source("companies", "data_egov", "data_egov", "https://data.egov.kz", "Портал открытых данных",
            ("find_datasets", "get_mapping", "query_dataset", "find_company"),
            "Все функции, кроме find_datasets, требуют ключ API в переменной DATA_EGOV_API_KEY."),
@@ -333,7 +335,7 @@ def _to_text(result) -> str:
     if isinstance(result, str):
         text = result
     else:
-        text = json.dumps(result, ensure_ascii=False, default=str, indent=1)
+        text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
     if len(text) > MAX_CHARS:
         text = (text[:MAX_CHARS] + f"\n\n[Ответ обрезан: показано {MAX_CHARS} из {len(text)} символов. "
                 "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.]")
@@ -421,6 +423,8 @@ def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "organization": ("query", "q", "bin", "iin_bin", "org", "company"),
+    "bin_or_name_or_id": ("bin_or_name", "object_id", "query", "q", "bin", "organization"),
+    "bin_or_name": ("query", "q", "bin", "organization"),
     "lat": ("latitude",),
     "lon": ("longitude", "lng"),
     "text": ("query", "q", "address"),

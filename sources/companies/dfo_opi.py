@@ -100,25 +100,60 @@ def get_report_sections(object_id: str, plugin_id: str, report_id: int | str) ->
     return r.json()
 
 
-def get_profile_page(object_id: str) -> str:
-    """Страница профиля (выручка, прибыль, активы, штат, события) как текст.
-    Цифры на странице собраны сайтом из отчетов формы 665."""
-    r = requests.get(f"{BASE}/ru/opi/list/{object_id}/view", headers=HEADERS, timeout=TIMEOUT)
+def get_financials(bin_or_name_or_id: str) -> dict:
+    """Финансовые показатели организации за доступные годы из аналитического API ДФО.
+    Принимает БИН (12 цифр), название организации или внутренний object_id.
+    GET /ru/opi-analytics/profile?ObjectId=<id>
+    Возвращает реквизиты (ОКЭД, регион, дата регистрации), сводку отчетов и массив fin
+    по годам (в тыс. тенге): выручка (revenue), себестоимость (cogs), валовая (gross),
+    операционная (opProfit) и чистая прибыль (net), штат (employees), активы (assets),
+    деньги (cash), долг (debt), капитал (equity), налоги (taxes), дивиденды (dividends)."""
+    q = str(bin_or_name_or_id or "").strip()
+    if not q:
+        raise ValueError("Укажите БИН, название организации или object_id")
+    if re.fullmatch(r"\d{15,20}", q):
+        object_id = q
+    else:
+        found = find_company(q)
+        if not found:
+            raise ValueError(f"Организация {q!r} не найдена в ДФО (opi.dfo.kz)")
+        object_id = found[0]["object_id"]
+    r = requests.get(
+        f"{BASE}/ru/opi-analytics/profile",
+        params={"ObjectId": object_id},
+        headers=HEADERS,
+        timeout=TIMEOUT,
+    )
     r.raise_for_status()
-    txt = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S)
-    return re.sub(r"\s+", " ", _text(txt))
+    data = r.json()
+    if isinstance(data, dict):
+        data["units"] = "тыс. тенге (кроме employees - чел.)"
+        data["url"] = f"{BASE}/ru/opi/list/{object_id}/view"
+    return data
 
 
-def company_reports(bin_or_name: str) -> dict:
-    """Все вместе: найти организацию и перечислить ее отчеты по видам."""
+def get_profile_page(object_id: str) -> dict:
+    """Финансовый профиль организации (выручка, прибыль, активы, штат, налоги по годам).
+    Использует открытый JSON API /ru/opi-analytics/profile (цифры в тыс. тенге из формы 665)."""
+    return get_financials(object_id)
+
+
+def company_reports(bin_or_name: str, include_empty: bool = False) -> dict:
+    """Все вместе: найти организацию и перечислить ее отчеты по видам (по умолчанию без пустых видов)."""
     found = find_company(bin_or_name)
     if not found:
         return {"found": []}
     obj = found[0]
     types = get_report_types(obj["object_id"])
+    filled = []
     for t in types:
-        t["reports"] = get_reports(obj["object_id"], t["PluginId"]) if t.get("ReportsCount") else []
-    return {"company": obj, "report_types": types, "other_matches": found[1:]}
+        if t.get("ReportsCount"):
+            t["reports"] = get_reports(obj["object_id"], t["PluginId"])
+            filled.append(t)
+        elif include_empty:
+            t["reports"] = []
+            filled.append(t)
+    return {"company": obj, "report_types": filled, "other_matches": found[1:5]}
 
 
 if __name__ == "__main__":

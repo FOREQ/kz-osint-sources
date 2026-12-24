@@ -186,18 +186,42 @@ def current_base_rate() -> dict:
 
 # ---------- Курсы валют ----------
 
-def exchange_rates(date: dt.date | str | None = None) -> dict:
+def _parse_date(val: dt.date | str | None) -> dt.date:
+    """Принимает None/'today'/'сегодня', YYYY-MM-DD, DD.MM.YYYY или DD/MM/YYYY."""
+    if val is None:
+        return dt.date.today()
+    if isinstance(val, dt.datetime):
+        return val.date()
+    if isinstance(val, dt.date):
+        return val
+    s = str(val).strip()
+    if not s or s.lower() in ("today", "сегодня", "now"):
+        return dt.date.today()
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%Y.%m.%d"):
+        try:
+            return dt.datetime.strptime(s[:10], fmt).date()
+        except ValueError:
+            pass
+    return dt.date.fromisoformat(s)
+
+
+def exchange_rates(date: dt.date | str | None = None,
+                   codes: list[str] | str | None = None) -> dict:
     """Официальные курсы тенге на дату.
 
+    date: None/'сегодня' (по умолчанию сегодня), 'YYYY-MM-DD' или 'DD.MM.YYYY'.
+    codes: опционально коды валют, например 'USD,EUR,RUB' или ['USD'] (без фильтра - все 48 валют).
     Запрос: GET /rss/get_rates.cfm?fdate=18.12.2026
     Ответ: XML <rates><date>..</date><item><fullname>ДОЛЛАР США</fullname><title>USD</title>
            <description>464.16</description><quant>1</quant><index>DOWN</index><change>-3.36</change></item>...
     18.12.2026 было 48 валют, USD 464.16.
     """
-    if date is None:
-        date = dt.date.today()
-    if isinstance(date, str):
-        date = dt.date.fromisoformat(date)
+    date = _parse_date(date)
+    want: set[str] = set()
+    if isinstance(codes, str):
+        want = {c.strip().upper() for c in re.split(r"[\s,;]+", codes) if c.strip()}
+    elif codes:
+        want = {str(c).strip().upper() for c in codes if str(c).strip()}
     xml = _get("/rss/get_rates.cfm", params={"fdate": date.strftime("%d.%m.%Y")}).content
     root = ET.fromstring(xml)
     items = root.findall(".//item")
@@ -206,6 +230,8 @@ def exchange_rates(date: dt.date | str | None = None) -> dict:
     rates = {}
     for it in items:
         code = (it.findtext("title") or "").strip()
+        if want and code.upper() not in want:
+            continue
         quant = _num(it.findtext("quant") or "1") or 1
         rate = _num(it.findtext("description") or "")
         rates[code] = {
@@ -220,12 +246,13 @@ def exchange_rates(date: dt.date | str | None = None) -> dict:
 
 def exchange_rate_history(currency: str, date_from: dt.date | str, date_to: dt.date | str) -> list[dict]:
     """Курс одной валюты по дням: по запросу get_rates.cfm на каждый день.
+    date_from / date_to принимают YYYY-MM-DD или DD.MM.YYYY.
     Для длинных периодов это много запросов, держите период коротким."""
-    d0 = dt.date.fromisoformat(date_from) if isinstance(date_from, str) else date_from
-    d1 = dt.date.fromisoformat(date_to) if isinstance(date_to, str) else date_to
+    d0 = _parse_date(date_from)
+    d1 = _parse_date(date_to)
     out, d = [], d0
     while d <= d1:
-        r = exchange_rates(d)["rates"].get(currency.upper())
+        r = exchange_rates(d, codes=[currency])["rates"].get(currency.upper())
         out.append({"date": d.isoformat(), "rate": r["per_unit"] if r else None})
         d += dt.timedelta(days=1)
     return out
