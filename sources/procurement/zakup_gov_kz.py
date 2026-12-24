@@ -39,6 +39,26 @@ LOT_FIELDS = (
     "results_publication_date", "delivery_addresses", "enstrus", "system",
 )
 
+CONTRACT_FIELDS = (
+    "id", "contract_number", "contract_type_name", "status_name",
+    "sign_date", "created", "contract_price_with_vat",
+    "customer_organization_id", "customer_organization_name",
+    "supplier_organization_id", "supplier_organization_name",
+    "purchase_method_name", "announcement_number", "announcement_name",
+    "enstru_code", "system_id",
+)
+
+ANNOUNCEMENT_FIELDS = (
+    "id", "announcement_number", "name_ru", "organization_name",
+    "total_price", "status_name", "purchase_method_name",
+    "publish_date", "offer_start_date", "offer_end_date", "system",
+)
+
+ORG_FIELDS = (
+    "id", "iin_bin", "name", "full_name", "kato",
+    "is_customer", "is_organizer", "is_supplier", "register_year",
+)
+
 
 def _join(ids: Iterable[int | str]) -> str:
     """Списки id сайт склеивает через два подчеркивания: 1__2__3."""
@@ -68,7 +88,25 @@ def _page(endpoint: str, query: str | None, limit: int, offset: int,
 
 
 def _slim(item: dict, fields: Iterable[str]) -> dict:
-    return {k: item.get(k) for k in fields if k in item}
+    return {
+        k: item.get(k)
+        for k in fields
+        if k in item and item.get(k) not in (None, "", [])
+    }
+
+
+def _slim_page(data: dict, fields: Iterable[str] | None) -> dict:
+    out: dict = {"count": data.get("count")}
+    results = data.get("results", [])
+    if fields is not None:
+        out["results"] = [_slim(x, fields) for x in results]
+    else:
+        out["results"] = [
+            {k: v for k, v in x.items() if v not in (None, "", [])}
+            if isinstance(x, dict) else x
+            for x in results
+        ]
+    return out
 
 
 def search_lots(query: str, systems: Iterable[int] = ALL_SYSTEMS, limit: int = 10,
@@ -85,9 +123,7 @@ def search_lots(query: str, systems: Iterable[int] = ALL_SYSTEMS, limit: int = 1
     if systems:
         f["system_id__in"] = list(systems)
     data = _page("lots", query, limit, offset, ordering, f)
-    if not raw:
-        data["results"] = [_slim(x, LOT_FIELDS) for x in data.get("results", [])]
-    return data
+    return data if raw else _slim_page(data, LOT_FIELDS)
 
 
 def get_lot(lot_id: int) -> dict:
@@ -96,11 +132,13 @@ def get_lot(lot_id: int) -> dict:
 
 
 def search_announcements(query: str | None = None, limit: int = 10, offset: int = 0,
-                         ordering: str | None = None, filters: dict | None = None) -> dict:
+                         ordering: str | None = None, filters: dict | None = None,
+                         raw: bool = False) -> dict:
     """Поиск объявлений. GET /api/core/api/public/announcements/?limit=&offset=&q=
     Без q отдает все объявления (на 18.12 около 14,4 млн).
     Контрольный запрос: q="программное обеспечение", число объявлений сверить при первом запуске."""
-    return _page("announcements", query, limit, offset, ordering, filters)
+    data = _page("announcements", query, limit, offset, ordering, filters)
+    return data if raw else _slim_page(data, ANNOUNCEMENT_FIELDS)
 
 
 def get_announcement(announcement_id: int) -> dict:
@@ -110,36 +148,43 @@ def get_announcement(announcement_id: int) -> dict:
 
 
 def search_plan_items(query: str, limit: int = 10, offset: int = 0,
-                      ordering: str | None = None, filters: dict | None = None) -> dict:
+                      ordering: str | None = None, filters: dict | None = None,
+                      raw: bool = False) -> dict:
     """Пункты годовых планов закупок. GET /api/core/api/public/plan-items/?q="""
-    return _page("plan-items", query, limit, offset, ordering, filters)
+    data = _page("plan-items", query, limit, offset, ordering, filters)
+    return data if raw else _slim_page(data, None)
 
 
-def search_organizations(query: str, limit: int = 10, offset: int = 0) -> dict:
+def search_organizations(query: str, limit: int = 10, offset: int = 0,
+                         raw: bool = False) -> dict:
     """Организации (заказчики, организаторы, поставщики) по названию или БИН.
     GET /api/core/api/public/organizations/?q=
-    Поля: id, external_id, iin_bin, name, full_name, kato, is_customer,
-    is_organizer, is_supplier, is_resident, register_year и др.
+    Поля: id, iin_bin, name, full_name, kato, is_customer, is_organizer, is_supplier,
+    register_year (полный сырой ответ через raw=True).
     Проверка: q="Казахтелеком" дал count=28."""
-    return _page("organizations", query, limit, offset, None, None)
+    data = _page("organizations", query, limit, offset, None, None)
+    return data if raw else _slim_page(data, ORG_FIELDS)
 
 
-def list_unreliable_suppliers(limit: int = 10, offset: int = 0) -> dict:
+def list_unreliable_suppliers(limit: int = 10, offset: int = 0,
+                              raw: bool = False) -> dict:
     """Реестр недобросовестных участников (РНУ).
     GET /api/core/api/public/rnus/list/?limit=&offset= (на 18.12 count=16407).
     Поиск q здесь не проверялся."""
-    return _get(f"{PUBLIC}/rnus/list/", {"limit": limit, "offset": offset})
+    data = _get(f"{PUBLIC}/rnus/list/", {"limit": limit, "offset": offset})
+    return data if raw else _slim_page(data, None)
 
 
 def list_contracts(limit: int = 10, offset: int = 0, ordering: str | None = None,
-                   filters: dict | None = None) -> dict:
+                   filters: dict | None = None, raw: bool = False) -> dict:
     """Договоры. GET /api/core/api/public/contracts/?limit=&offset=
     Поиска по словам q нет (дает 400), но работают фильтры
     customer_organization_id__in, supplier_organization_id__in, announcement_number,
     contract_number, enstru_code, sign_date__gte/lte, contract_status_id__in,
     contract_price_with_vat__gte/lte, year_id__in. Для поиска по БИН/названию
     организации удобнее search_contracts()."""
-    return _page("contracts", None, limit, offset, ordering, filters)
+    data = _page("contracts", None, limit, offset, ordering, filters)
+    return data if raw else _slim_page(data, CONTRACT_FIELDS)
 
 
 def get_contract(contract_id: int) -> dict:
@@ -183,6 +228,7 @@ def search_contracts(
     offset: int = 0,
     ordering: str | None = "-id",
     filters: dict | None = None,
+    raw: bool = False,
 ) -> dict:
     """Поиск договоров по организации (БИН или название), объявлению, дате или ЕНСТРУ.
     organization: БИН (12 цифр) или название организации (резолвится через search_organizations).
@@ -190,6 +236,7 @@ def search_contracts(
     sign_date_from / sign_date_to: даты подписания в формате ГГГГ-ММ-ДД (работает для EGZ;
     в системе SKK / Самрук-Казына поле sign_date часто null, не перебирайте даты в цикле).
     ordering: по умолчанию "-id" (самые свежие договоры первыми).
+    raw: по умолчанию False (компактные карточки без служебных ID; True вернет сырой JSON).
     Контрольный запрос (22.12.2026): organization="941240000193" (Казахтелеком, id 36632):
     как заказчик ~2 278 договоров (SKK, без sign_date/PDF), как поставщик ~221 336 (EGZ, с датами и PDF)."""
     f = dict(filters or {})
@@ -213,6 +260,9 @@ def search_contracts(
         if role == "both":
             as_cust = _page("contracts", None, limit, offset, ordering, {**f, "customer_organization_id__in": [org_id]})
             as_supp = _page("contracts", None, limit, offset, ordering, {**f, "supplier_organization_id__in": [org_id]})
+            if not raw:
+                as_cust = _slim_page(as_cust, CONTRACT_FIELDS)
+                as_supp = _slim_page(as_supp, CONTRACT_FIELDS)
             return {
                 "organization": {"id": org_id, "iin_bin": resolved.get("iin_bin"), "name": resolved.get("name")},
                 "as_customer": as_cust,
@@ -229,6 +279,8 @@ def search_contracts(
         f["supplier_organization_id__in"] = [supplier_id]
 
     data = _page("contracts", None, limit, offset, ordering, f)
+    if not raw:
+        data = _slim_page(data, CONTRACT_FIELDS)
     if resolved is not None:
         data["organization"] = {"id": resolved["id"], "iin_bin": resolved.get("iin_bin"), "name": resolved.get("name")}
     results = data.get("results") or []
