@@ -81,10 +81,12 @@ SOURCES: list[Source] = [
             "get_profiles", "get_documents", "get_securities", "get_news"),
            "Только компании с листингом на бирже. БИН в ответах нет, связывать по названию."),
     Source("companies", "dfo_opi", "dfo", "https://opi.dfo.kz/ru/opi", "Депозитарий финансовой отчетности",
-           ("get_financials", "find_company", "get_report_types", "get_reports",
-            "get_report_sections", "get_profile_page", "company_reports"),
-           "Для выручки, прибыли, активов, налогов и штата за все доступные годы сразу вызывайте "
-           "get_financials по БИН или названию (отвечает за <1с, цифры в тыс. тенге)."),
+           ("get_financials", "get_audit_reports", "get_report_files", "download_file",
+            "find_company", "get_report_types", "get_reports", "get_report_sections",
+            "get_profile_page", "company_reports"),
+           "Для выручки, прибыли, активов, налогов и штата за все годы вызывайте get_financials; "
+           "для ссылок на аудиторские отчеты - get_audit_reports; для пояснительных записок и "
+           "вложений отчета - get_report_files; скачивание PDF/DOC без браузера - download_file."),
     Source("companies", "data_egov", "data_egov", "https://data.egov.kz", "Портал открытых данных",
            ("find_datasets", "get_mapping", "query_dataset", "find_company"),
            "Все функции, кроме find_datasets, требуют ключ API в переменной DATA_EGOV_API_KEY."),

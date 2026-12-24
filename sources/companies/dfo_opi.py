@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import html
+import os
 import re
+from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
@@ -100,6 +102,18 @@ def get_report_sections(object_id: str, plugin_id: str, report_id: int | str) ->
     return r.json()
 
 
+def _resolve_object_id(bin_or_name_or_id: str) -> str:
+    q = str(bin_or_name_or_id or "").strip()
+    if not q:
+        raise ValueError("Укажите БИН, название организации или object_id")
+    if re.fullmatch(r"\d{15,20}", q):
+        return q
+    found = find_company(q)
+    if not found:
+        raise ValueError(f"Организация {q!r} не найдена в ДФО (opi.dfo.kz)")
+    return found[0]["object_id"]
+
+
 def get_financials(bin_or_name_or_id: str) -> dict:
     """Финансовые показатели организации за доступные годы из аналитического API ДФО.
     Принимает БИН (12 цифр), название организации или внутренний object_id.
@@ -108,16 +122,7 @@ def get_financials(bin_or_name_or_id: str) -> dict:
     по годам (в тыс. тенге): выручка (revenue), себестоимость (cogs), валовая (gross),
     операционная (opProfit) и чистая прибыль (net), штат (employees), активы (assets),
     деньги (cash), долг (debt), капитал (equity), налоги (taxes), дивиденды (dividends)."""
-    q = str(bin_or_name_or_id or "").strip()
-    if not q:
-        raise ValueError("Укажите БИН, название организации или object_id")
-    if re.fullmatch(r"\d{15,20}", q):
-        object_id = q
-    else:
-        found = find_company(q)
-        if not found:
-            raise ValueError(f"Организация {q!r} не найдена в ДФО (opi.dfo.kz)")
-        object_id = found[0]["object_id"]
+    object_id = _resolve_object_id(bin_or_name_or_id)
     r = requests.get(
         f"{BASE}/ru/opi-analytics/profile",
         params={"ObjectId": object_id},
@@ -130,6 +135,152 @@ def get_financials(bin_or_name_or_id: str) -> dict:
         data["units"] = "тыс. тенге (кроме employees - чел.)"
         data["url"] = f"{BASE}/ru/opi/list/{object_id}/view"
     return data
+
+
+def get_audit_reports(bin_or_name_or_id: str) -> dict:
+    """Список аудиторских отчетов организации (PDF) с прямыми ссылками для скачивания.
+    Принимает БИН (12 цифр), название организации или object_id.
+    GET /ru/render-blocks/<id>/card-audit-reports (без входа и без браузера).
+    Возвращает год, дату отчета, аудитора, заключение, размер и прямую ссылку url."""
+    object_id = _resolve_object_id(bin_or_name_or_id)
+    r = requests.get(
+        f"{BASE}/ru/render-blocks/{object_id}/card-audit-reports",
+        headers=HEADERS,
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    raw = r.json()
+    items = []
+    for it in (raw.get("items") or []) if isinstance(raw, dict) else []:
+        dl = it.get("downloadUrl") or ""
+        items.append({
+            "description": it.get("description"),
+            "year_begin": it.get("yearBegin"),
+            "year_end": it.get("yearEnd"),
+            "report_date": it.get("reportDate"),
+            "auditor": it.get("auditor"),
+            "opinion": it.get("opinion"),
+            "ext": it.get("ext"),
+            "size": it.get("size"),
+            "url": urljoin(BASE, dl) if dl else None,
+        })
+    return {"object_id": object_id, "count": len(items), "items": items}
+
+
+_NODE_FILE_RE = re.compile(
+    r"<a[^>]+class=['\"][^'\"]*ov-nodefile[^'\"]*['\"][^>]*href=['\"](?P<href>[^'\"]+)['\"][^>]*>(?P<body>.*?)</a>",
+    re.S | re.I,
+)
+_NODE_NAME_RE = re.compile(r"<span[^>]+class=['\"][^'\"]*ov-nodefile-name[^'\"]*['\"][^>]*>(.*?)</span>", re.S | re.I)
+_NODE_META_RE = re.compile(r"<span[^>]+class=['\"][^'\"]*ov-nodefile-meta[^'\"]*['\"][^>]*>(.*?)</span>", re.S | re.I)
+
+
+def _parse_node_files(html_text: str) -> list[dict]:
+    files = []
+    for m in _NODE_FILE_RE.finditer(html_text):
+        body = m.group("body")
+        nm = _NODE_NAME_RE.search(body)
+        mt = _NODE_META_RE.search(body)
+        files.append({
+            "name": _text(nm.group(1)) if nm else "",
+            "meta": _text(mt.group(1)) if mt else "",
+            "url": urljoin(BASE, html.unescape(m.group("href"))),
+        })
+    return files
+
+
+def get_report_files(object_id: str, plugin_id: str, report_id: int | str,
+                     node_id: int | str | None = None) -> dict:
+    """Прямые ссылки на прикрепленные файлы отчета ДФО (Пояснительная записка, Аудиторский отчет,
+    Решение об утверждении, Прикрепленные файлы) без браузера и без входа.
+    GET /ru/render-blocks/<id>/get-node-data?pluginId=..&reportId=..&nodeId=..
+    Если node_id не указан, автоматически обходит все разделы отчета с файлами и возвращает
+    единый список прямых ссылок (скачиваются через dfo_download_file)."""
+    oid = _resolve_object_id(object_id)
+    if node_id is not None:
+        nodes = [{"NodeId": int(node_id), "NodeName": f"node_{node_id}"}]
+    else:
+        all_nodes = get_report_sections(oid, plugin_id, report_id)
+        # Пропускаем интерактивные таблицы формы (Финансовая отчетность/Профиль/Информация) -
+        # их числовые итоги отдает dfo_get_financials.
+        skip_words = ("финансовая отчетность", "информация об отчете", "профиль")
+        nodes = [
+            n for n in all_nodes
+            if not any(w in str(n.get("NodeName") or "").lower() for w in skip_words)
+        ] or all_nodes
+
+    found_files: list[dict] = []
+    for n in nodes:
+        nid = n.get("NodeId")
+        nname = n.get("NodeName") or f"node_{nid}"
+        r = requests.get(
+            f"{BASE}/ru/render-blocks/{oid}/get-node-data",
+            params={"pluginId": plugin_id, "reportId": report_id, "nodeId": nid},
+            headers=HEADERS,
+            timeout=TIMEOUT,
+        )
+        if r.status_code != 200:
+            continue
+        r.encoding = "utf-8"
+        for f in _parse_node_files(r.text):
+            found_files.append({"node_id": nid, "node_name": nname, **f})
+    return {
+        "object_id": oid,
+        "plugin_id": plugin_id,
+        "report_id": report_id,
+        "count": len(found_files),
+        "files": found_files,
+        "note": (
+            "Файлы скачиваются напрямую без браузера через dfo_download_file(url, save_to). "
+            "Интерактивные таблицы формы 665 закрыты токеном на /grid-data (401); их числовые "
+            "показатели за все годы возвращает dfo_get_financials."
+        ),
+    }
+
+
+def download_file(url: str, save_to: str, timeout: int = 120) -> dict:
+    """Скачать файл с opi.dfo.kz (ссылка из get_report_files или get_audit_reports) в указанный
+    путь save_to (или в папку save_to, если передана директория). Без браузера и без папки Downloads."""
+    full = urljoin(BASE + "/", str(url or "").strip())
+    host = urlsplit(full).netloc.lower()
+    if host != "opi.dfo.kz":
+        raise ValueError("Ожидается прямая ссылка с домена opi.dfo.kz")
+    r = requests.get(full, headers=HEADERS, timeout=timeout, stream=True)
+    r.raise_for_status()
+    cd = r.headers.get("Content-Disposition") or ""
+    fname = None
+    m_star = re.search(r"filename\*\s*=\s*UTF-8''([^;\r\n]+)", cd, re.I)
+    if m_star:
+        fname = unquote(m_star.group(1)).strip().strip('"')
+    else:
+        m_plain = re.search(r'filename\s*=\s*"?([^";\r\n]+)"?', cd, re.I)
+        if m_plain:
+            fname = m_plain.group(1).strip()
+    if not fname:
+        fname = os.path.basename(urlsplit(full).path) or "dfo_file.pdf"
+    safe_fname = re.sub(r'[<>:"/\\|?*]+', "_", fname).strip() or "dfo_file.pdf"
+
+    dest = os.path.abspath(save_to)
+    if os.path.isdir(dest) or save_to.endswith(("/", "\\")):
+        os.makedirs(dest, exist_ok=True)
+        out_path = os.path.join(dest, safe_fname)
+    else:
+        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+        out_path = dest
+
+    total = 0
+    with open(out_path, "wb") as fh:
+        for chunk in r.iter_content(chunk_size=65536):
+            if chunk:
+                fh.write(chunk)
+                total += len(chunk)
+    return {
+        "path": out_path,
+        "bytes": total,
+        "filename": safe_fname,
+        "content_type": r.headers.get("Content-Type", ""),
+        "url": full,
+    }
 
 
 def get_profile_page(object_id: str) -> dict:
