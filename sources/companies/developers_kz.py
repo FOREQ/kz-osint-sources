@@ -550,33 +550,40 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
         illegal_error = str(exc)[:200]
 
     # 3. Гарантийные случаи КЖК (khc.kz, status=3)
+    # В API khc.kz нет БИН (только название ЖК). При поиске строго по БИН без названия
+    # не возвращаем чужие гарантийные случаи города, чтобы избежать ложного обвинения.
     warranty_cases: list[dict] = []
     khc_error = ""
-    try:
-        target_cities: list[tuple[int, str]] = []
-        if reg_low:
-            for k, pair in _KHC_CITIES.items():
-                if k in reg_low and pair not in target_cities:
-                    target_cities.append(pair)
-        if not target_cities:
-            target_cities = [(47, "г. Астана"), (46, "г. Алматы"), (45, "г. Шымкент")]
-        for cid, cname in target_cities:
-            r = requests.get(
-                f"{KHC_API}/houses",
-                params={"city": cid, "lang": "ru", "status": 3},
-                headers=HEADERS,
-                timeout=TIMEOUT,
-            )
-            if r.status_code != 200:
-                continue
-            rows = _unwrap_list(r.json())
-            for row in rows:
-                name = str(row.get("NAME") or row.get("name") or "").strip()
-                if q_low and q_low not in _norm(name):
+    khc_note = ""
+    q_name_only = _clean_search_query(q) if (q and _clean_bin(q) != q.strip()) else ""
+    if target_bin and not q_name_only:
+        khc_note = "khc.kz не хранит БИН; для проверки гарантийных случаев передайте название ЖК в query."
+    else:
+        try:
+            target_cities: list[tuple[int, str]] = []
+            if reg_low:
+                for k, pair in _KHC_CITIES.items():
+                    if k in reg_low and pair not in target_cities:
+                        target_cities.append(pair)
+            if not target_cities:
+                target_cities = [(47, "г. Астана"), (46, "г. Алматы"), (45, "г. Шымкент")]
+            for cid, cname in target_cities:
+                r = requests.get(
+                    f"{KHC_API}/houses",
+                    params={"city": cid, "lang": "ru", "status": 3},
+                    headers=HEADERS,
+                    timeout=TIMEOUT,
+                )
+                if r.status_code != 200:
                     continue
-                warranty_cases.append({"id": row.get("ID"), "name": name, "city": cname, "status": "Гарантийный случай"})
-    except Exception as exc:
-        khc_error = str(exc)[:200]
+                rows = _unwrap_list(r.json())
+                for row in rows:
+                    name = str(row.get("NAME") or row.get("name") or "").strip()
+                    if q_name_only and not _text_matches(q_name_only, name):
+                        continue
+                    warranty_cases.append({"id": row.get("ID"), "name": name, "city": cname, "status": "Гарантийный случай"})
+        except Exception as exc:
+            khc_error = str(exc)[:200]
 
     # 4. Черные списки акиматов на gov.kz (Алматы, Шымкент)
     akimat_matches: list[dict] = []
@@ -603,6 +610,8 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
         "khc_warranty_cases": warranty_cases[:20],
         "akimat_blacklists_govkz": akimat_matches[:20],
     }
+    if khc_note:
+        out["khc_note"] = khc_note
     errors = {k: v for k, v in {
         "blacklist": bl_error, "illegal": illegal_error, "khc": khc_error, "akimat": akimat_error,
     }.items() if v}
@@ -817,25 +826,32 @@ def _looks_like_street_address(address: str, query: str) -> bool:
     return False
 
 
-def _check_land_egkn(cadastral: str, address: str, lat: Any = None, lon: Any = None, query: str = "") -> dict | None:
-    if not cadastral and not address and not (lat and lon):
+def _check_land_egkn(cadastrals: list[str], address: str,
+                     coords: list[tuple[Any, Any]] | None = None, query: str = "") -> dict | None:
+    cads = [c for c in cadastrals if c]
+    pts = [(la, lo) for la, lo in (coords or []) if la and lo]
+    if not cads and not address and not pts:
         return None
     land_dir = str(_SOURCES_ROOT / "land")
     if land_dir not in sys.path:
         sys.path.append(land_dir)
     import egkn_gov4c  # type: ignore  # noqa: PLC0415
 
-    if cadastral:
-        digits = re.sub(r"\D+", "", cadastral)
-        if len(digits) == 11:
-            parcel = egkn_gov4c.get_parcel(digits)
-            return {"mode": "cadastral", "cadastral": digits, "parcel": parcel}
-    if lat and lon:
+    for cad in cads[:3]:
+        digits = re.sub(r"\D+", "", cad)
+        if len(digits) in (11, 12):
+            try:
+                parcel = egkn_gov4c.get_parcel(digits)
+                if parcel:
+                    return {"mode": "cadastral", "cadastral": digits, "parcel": parcel}
+            except Exception:
+                pass
+    for la, lo in pts[:3]:
         try:
-            f_lat, f_lon = float(lat), float(lon)
+            f_lat, f_lon = float(la), float(lo)
             parcels = egkn_gov4c.parcels_at(f_lat, f_lon)
             if parcels:
-                return {"mode": "coords", "lat": f_lat, "lon": f_lon, "cadastral": cadastral, "parcels": parcels[:3]}
+                return {"mode": "coords", "lat": f_lat, "lon": f_lon, "cadastrals": cads, "parcels": parcels[:3]}
         except Exception:
             pass
     if _looks_like_street_address(address, query):
@@ -844,18 +860,33 @@ def _check_land_egkn(cadastral: str, address: str, lat: Any = None, lon: Any = N
     return None
 
 
-def _check_rnu_zakup(bin_val: str) -> dict | None:
-    if not bin_val:
+def _check_rnu_zakup(bins: list[str]) -> dict | None:
+    clean_bins = list(dict.fromkeys(_clean_bin(b) for b in bins if _clean_bin(b)))
+    if not clean_bins:
         return None
     proc_dir = str(_SOURCES_ROOT / "procurement")
     if proc_dir not in sys.path:
         sys.path.append(proc_dir)
     import zakup_gov_kz  # type: ignore  # noqa: PLC0415
 
-    res = zakup_gov_kz.list_unreliable_suppliers(query=bin_val, limit=5)
-    items = res.get("results") or []
-    exact = [x for x in items if _clean_bin(x.get("supplier_biin") or x.get("iin_bin") or x.get("bin")) == bin_val]
-    return {"checked_bin": bin_val, "in_rnu": bool(exact), "matches": exact[:3]}
+    exact: list[dict] = []
+    for b in clean_bins[:3]:
+        res = zakup_gov_kz.list_unreliable_suppliers(query=b, limit=5)
+        items = res.get("results") or res.get("result") or []
+        for x in items:
+            if not isinstance(x, dict):
+                continue
+            sup = x.get("supplier_organization") if isinstance(x.get("supplier_organization"), dict) else {}
+            found_bin = _clean_bin(sup.get("iin_bin") or x.get("supplier_biin") or x.get("iin_bin") or x.get("bin"))
+            if found_bin == b:
+                exact.append({
+                    "bin": found_bin,
+                    "name": sup.get("name_ru") or sup.get("name"),
+                    "system": (x.get("system") or {}).get("name") if isinstance(x.get("system"), dict) else x.get("system"),
+                    "start_date": x.get("start_date"),
+                    "end_date": x.get("end_date"),
+                })
+    return {"checked_bins": clean_bins, "in_rnu": bool(exact), "matches": exact[:5]}
 
 
 def _check_enbek_hiring(employer_name: str) -> dict | None:
@@ -894,13 +925,13 @@ def _check_krisha_price(city: str, price_per_m2: int) -> dict | None:
     trend = krisha.price_per_m2_trend(city=city)
     median = None
     if isinstance(trend, dict):
-        pts = trend.get("points") or trend.get("series") or trend.get("data") or []
-        if isinstance(pts, list) and pts:
-            last = pts[-1]
-            if isinstance(last, dict):
-                median = last.get("price") or last.get("value") or last.get("y")
+        median = trend.get("avg") or trend.get("last_price") or trend.get("current_price")
         if median is None:
-            median = trend.get("last_price") or trend.get("current_price")
+            pts = trend.get("series") or trend.get("points") or trend.get("data") or []
+            if isinstance(pts, list) and pts:
+                last = pts[-1]
+                if isinstance(last, dict):
+                    median = last.get("price_m2") or last.get("price") or last.get("value") or last.get("y")
     if not median or not isinstance(median, (int, float)) or median <= 0:
         return {"city": city, "offered_price_m2": price_per_m2, "market_median_m2": None}
     diff_pct = round((price_per_m2 - float(median)) / float(median) * 100.0, 1)
@@ -1000,80 +1031,99 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
         if blacklists.get("total_hits", 0) == 0:
             green_signals.append("Не найден в 4 открытых стоп-листах (реестр ст. 12-1, незаконные ЖК, гарантийные случаи КЖК, списки акиматов).")
 
-    hp_detail = None
-    cadastral_from_hp = ""
-    hp_lat = None
-    hp_lon = None
+    hp_details: list[dict] = []
+    cadastrals_from_hp: list[str] = []
+    coords_from_hp: list[tuple[Any, Any]] = []
+    all_bins: list[str] = [target_bin] if target_bin else []
     developer_name_found = ""
-    first_item = (hp_search.get("items") or [None])[0] if isinstance(hp_search, dict) else None
-    if first_item:
+    hp_items = (hp_search.get("items") or []) if isinstance(hp_search, dict) else []
+    first_item = hp_items[0] if hp_items else None
+    if hp_items:
         developer_name_found = first_item.get("developer_name") or first_item.get("authorized_name") or ""
-        hp_lat = first_item.get("latitude")
-        hp_lon = first_item.get("longitude")
-        if not target_bin:
-            target_bin = first_item.get("authorized_bin") or first_item.get("developer_bin") or ""
+        for it in hp_items[:5]:
+            for b_cand in (it.get("authorized_bin"), it.get("developer_bin")):
+                b_clean = _clean_bin(b_cand)
+                if b_clean and b_clean not in all_bins:
+                    all_bins.append(b_clean)
+            if it.get("latitude") and it.get("longitude"):
+                coords_from_hp.append((it.get("latitude"), it.get("longitude")))
+        if not target_bin and all_bins:
+            target_bin = all_bins[0]
         green_signals.append(
             f"Найден в белом реестре homeportal.kz: {first_item['name']} ({first_item['authority']}, "
-            f"всего объектов по запросу: {hp_search['total']})."
+            f"всего объектов/очередей по запросу: {hp_search['total']})."
         )
-        if first_item.get("id"):
-            hp_detail = _safe(get_project, first_item["id"], include_reports=True)
-            if isinstance(hp_detail, dict) and not hp_detail.get("error"):
-                loc = hp_detail.get("location") or {}
-                cadastral_from_hp = loc.get("cadastral_number") or ""
-                hp_lat = loc.get("latitude") or hp_lat
-                hp_lon = loc.get("longitude") or hp_lon
-                prog = hp_detail.get("progress")
-                if prog and prog.get("construction_delay_days") is not None:
-                    try:
-                        delay = int(str(prog["construction_delay_days"]).strip())
-                    except ValueError:
-                        delay = 0
-                    abs_delay = abs(delay) if delay < 0 else (delay if delay > 0 else 0)
-                    if delay < -150:
-                        red_flags.append(
-                            f"Критическое отставание СМР по отчету КЖК ({prog['report_date']}): {delay} дней "
-                            f"(сверх лимита 5 месяцев по поправкам 2026 года)."
-                        )
-                    elif delay < -30:
-                        yellow_flags.append(
-                            f"Есть отставание СМР по отчету КЖК ({prog['report_date']}): {delay} дней "
-                            f"(факт {prog.get('actual_cmr_percent')}% при плане {prog.get('planned_cmr_percent')}%)."
-                        )
-                    elif abs_delay <= 30:
-                        green_signals.append(f"Сроки СМР по отчету КЖК в норме (отклонение {delay} дней).")
-                if hp_detail.get("blocks"):
-                    yellow_flags.append(
-                        f"В карточке указаны конкретные блоки/очереди ({len(hp_detail['blocks'])}): "
-                        "обязательно сверьте, что ваша очередь и блок совпадают с разрешением."
+        # Параллельно забираем полные карточки и ход СМР для ВСЕХ найденных пятен/очередей (до 5)
+        ids_to_fetch = [it["id"] for it in hp_items[:5] if it.get("id")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as dpool:
+            hp_details = [
+                d for d in dpool.map(lambda oid: _safe(get_project, oid, include_reports=True), ids_to_fetch)
+                if isinstance(d, dict) and not d.get("error")
+            ]
+        total_blocks = 0
+        for det in hp_details:
+            b_name = (det.get("basic") or {}).get("name") or f"id={det.get('id')}"
+            loc = det.get("location") or {}
+            cad = loc.get("cadastral_number") or ""
+            if cad and cad not in cadastrals_from_hp:
+                cadastrals_from_hp.append(cad)
+            if loc.get("latitude") and loc.get("longitude"):
+                pt = (loc.get("latitude"), loc.get("longitude"))
+                if pt not in coords_from_hp:
+                    coords_from_hp.append(pt)
+            total_blocks += len(det.get("blocks") or [])
+            prog = det.get("progress")
+            if prog and prog.get("construction_delay_days") is not None:
+                try:
+                    delay = int(str(prog["construction_delay_days"]).strip())
+                except ValueError:
+                    delay = 0
+                abs_delay = abs(delay) if delay < 0 else (delay if delay > 0 else 0)
+                if delay < -150:
+                    red_flags.append(
+                        f"Критическое отставание СМР по {b_name} (отчет КЖК {prog['report_date']}): {delay} дней "
+                        f"(факт {prog.get('actual_cmr_percent')}% при плане {prog.get('planned_cmr_percent')}%, "
+                        "сверх лимита 5 месяцев по поправкам 2026 года)."
                     )
+                elif delay < -30:
+                    yellow_flags.append(
+                        f"Отставание СМР по {b_name} (отчет КЖК {prog['report_date']}): {delay} дней "
+                        f"(факт {prog.get('actual_cmr_percent')}% при плане {prog.get('planned_cmr_percent')}%)."
+                    )
+                elif abs_delay <= 30:
+                    green_signals.append(f"Сроки СМР по {b_name} в норме (отклонение {delay} дней).")
+        if total_blocks or len(hp_details) > 1:
+            yellow_flags.append(
+                f"Найдено очередей/карточек ЖК: {len(hp_details)} (блоков/пятен: {total_blocks}): "
+                "обязательно сверьте, что ваша очередь и блок совпадают с разрешением и гарантией."
+            )
     elif isinstance(hp_search, dict) and not hp_search.get("error"):
         yellow_flags.append(
             "Объект/застройщик не найден в белом реестре homeportal.kz (нет видимой гарантии КЖК, участия БВУ или разрешения МИО)."
         )
 
     def _run_qportal():
-        res = search_expertise(
-            query=q if not target_bin else "",
-            customer=developer_name_found if not q else "",
-            bin_number=target_bin if not q else "",
-            limit=5,
-            include_details=True,
-        )
-        if res["returned"] == 0 and (developer_name_found or q):
-            res = search_expertise(customer=developer_name_found or q, limit=5, include_details=True)
-        return res
+        q_text = _clean_search_query(q) if (q and _clean_bin(q) != q.strip()) else ""
+        res = None
+        if q_text:
+            res = search_expertise(query=q_text, limit=5, include_details=True)
+        if (not res or res.get("returned", 0) == 0) and developer_name_found:
+            res = search_expertise(customer=developer_name_found, limit=5, include_details=True)
+        if (not res or res.get("returned", 0) == 0) and target_bin:
+            res = search_expertise(bin_number=target_bin, limit=5, include_details=True)
+        return res or {"returned": 0, "items": []}
 
     # Фаза 2: параллельно запускаем проверки, зависящие от БИН/координат/названия застройщика
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         f_qp = pool.submit(_safe, _run_qportal)
-        f_kgd = pool.submit(_safe, _kgd_quick_check, target_bin) if target_bin else None
-        f_land = pool.submit(_safe, _check_land_egkn, cadastral_from_hp, address, hp_lat, hp_lon, q)
-        f_rnu = pool.submit(_safe, _check_rnu_zakup, target_bin) if target_bin else None
+        f_kgd = [pool.submit(_safe, _kgd_quick_check, b) for b in all_bins[:2]]
+        f_land = pool.submit(_safe, _check_land_egkn, cadastrals_from_hp, address, coords_from_hp, q)
+        f_rnu = pool.submit(_safe, _check_rnu_zakup, all_bins) if all_bins else None
         f_enbek = pool.submit(_safe, _check_enbek_hiring, developer_name_found or (q if not target_bin else ""))
 
         qportal_res = f_qp.result()
-        kgd_res = f_kgd.result() if f_kgd else None
+        kgd_checks = [f.result() for f in f_kgd]
+        kgd_res = kgd_checks[0] if len(kgd_checks) == 1 else ({"companies": kgd_checks} if kgd_checks else None)
         land_res = f_land.result()
         rnu_res = f_rnu.result() if f_rnu else None
         enbek_res = f_enbek.result()
@@ -1092,23 +1142,26 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
     if isinstance(eco_res, dict) and not eco_res.get("error") and eco_res.get("matched", 0) > 0:
         green_signals.append(f"Найден цифровой след на ecoportal.kz (ЗОНД/ОВОС): {eco_res['matched']} записей.")
 
-    if isinstance(kgd_res, dict) and not kgd_res.get("error"):
-        if kgd_res.get("taxpayer_found"):
-            green_signals.append(f"БИН {target_bin} подтвержден в КГД: {kgd_res.get('name')}.")
-        elif kgd_res.get("taxpayer_found") is False:
-            red_flags.append(f"БИН {target_bin} не найден в открытом справочнике КГД.")
-        if kgd_res.get("false_deals_count", 0) > 0:
-            red_flags.append(f"КГД: найдены сделки без фактического выполнения работ ({kgd_res['false_deals_count']}).")
+    for kres in kgd_checks:
+        if not isinstance(kres, dict) or kres.get("error"):
+            continue
+        kb = kres.get("bin")
+        if kres.get("taxpayer_found"):
+            green_signals.append(f"БИН {kb} подтвержден в КГД: {kres.get('name')}.")
+        elif kres.get("taxpayer_found") is False:
+            red_flags.append(f"БИН {kb} не найден в открытом справочнике КГД.")
+        if kres.get("false_deals_count", 0) > 0:
+            red_flags.append(f"КГД ({kb}): найдены сделки без фактического выполнения работ ({kres['false_deals_count']}).")
 
     if isinstance(land_res, dict) and not land_res.get("error"):
         land_text = _norm(str(land_res))
         if any(bad in land_text for bad in ("ижс", "индивидуального жилищного", "дачн", "личного подсобного", "крестьянск")):
             red_flags.append("ЕГКН: целевое назначение участка указывает на ИЖС/дачу/ЛПХ (высокий риск сноса при строительстве МЖК!).")
-        elif any(ok in land_text for ok in ("многоквартирн", "мжк", "жилого комплекса", "жилой дом")):
-            green_signals.append("ЕГКН: целевое назначение земли соответствует многоквартирному жилью.")
+        elif any(ok in land_text for ok in ("многоквартирн", "мжк", "жилого комплекса", "жилой дом", "квартал", "жилищн")):
+            green_signals.append("ЕГКН: участок найден, целевое назначение соответствует жилой застройке.")
 
     if isinstance(rnu_res, dict) and not rnu_res.get("error") and rnu_res.get("in_rnu"):
-        red_flags.append(f"БИН {target_bin} числится в Реестре недобросовестных поставщиков zakup.gov.kz.")
+        red_flags.append(f"БИН числится в Реестре недобросовестных поставщиков zakup.gov.kz: {rnu_res['matches']}.")
 
     if isinstance(enbek_res, dict) and not enbek_res.get("error") and enbek_res.get("total_ads", 0) > 0:
         if enbek_res.get("construction_roles", 0) > 0:
@@ -1168,8 +1221,8 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
         "details": {
             "homeportal": {
                 "total": hp_search.get("total") if isinstance(hp_search, dict) else 0,
-                "top_items": (hp_search.get("items") or [])[:3] if isinstance(hp_search, dict) else [],
-                "top_detail": hp_detail,
+                "top_items": (hp_search.get("items") or [])[:5] if isinstance(hp_search, dict) else [],
+                "project_details": hp_details,
             },
             "blacklists": blacklists,
             "qportal_expertise": qportal_res,

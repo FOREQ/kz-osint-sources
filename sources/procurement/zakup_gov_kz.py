@@ -173,13 +173,25 @@ def search_organizations(query: str, limit: int = 10, offset: int = 0,
     return data if raw else _slim_page(data, ORG_FIELDS)
 
 
-def list_unreliable_suppliers(limit: int = 10, offset: int = 0,
+def list_unreliable_suppliers(query: str | None = None, limit: int = 10, offset: int = 0,
                               raw: bool = False) -> dict:
     """Реестр недобросовестных участников (РНУ).
-    GET /api/core/api/public/rnus/list/?limit=&offset= (на 18.12 count=16407).
-    Поиск q здесь не проверялся."""
-    data = _get(f"{PUBLIC}/rnus/list/", {"limit": limit, "offset": offset})
-    return data if raw else _slim_page(data, None)
+    GET /api/core/api/public/rnus/list/?limit=&offset=&q= (поддерживает поиск по БИН/названию в query)."""
+    params: dict = {"limit": limit, "offset": offset}
+    if query:
+        params["q"] = str(query).strip()
+    data = _get(f"{PUBLIC}/rnus/list/", params)
+    if raw:
+        return data
+    items = data.get("result") if isinstance(data.get("result"), list) else data.get("results", [])
+    return {
+        "count": data.get("count"),
+        "results": [
+            {k: v for k, v in x.items() if v not in (None, "", [])}
+            if isinstance(x, dict) else x
+            for x in items
+        ],
+    }
 
 
 def list_contracts(limit: int = 10, offset: int = 0, ordering: str | None = None,

@@ -163,9 +163,9 @@ def _digits(text: str) -> str:
 
 
 def _cadastral_parts(text: str) -> tuple[str, str] | None:
-    """11 цифр: регион (2) + код района (3) + номер. Иначе None (это не РКА)."""
+    """11 или 12 цифр: регион (2) + код района (3) + квартал + номер. Иначе None (это не РКА)."""
     num = _digits(text)
-    if len(num) != 11:
+    if len(num) not in (11, 12):
         return None
     return num[:2], num[2:5]
 
@@ -607,7 +607,7 @@ def get_parcel(cadastral_number: str, geometry: bool = False) -> dict:
     num = _digits(cadastral_number)
     if not _cadastral_parts(num):
         raise ValueError(
-            f"кадастровый номер ЕГКН из 11 цифр, получено: {cadastral_number!r}"
+            f"кадастровый номер ЕГКН из 11 или 12 цифр, получено: {cadastral_number!r}"
         )
     lands = search(num, limit=5, geometry=geometry).get("lands") or []
     for f in lands:

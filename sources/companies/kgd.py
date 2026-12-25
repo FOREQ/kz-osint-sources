@@ -16,10 +16,13 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
+import tempfile
 import time
 import warnings
+from pathlib import Path
 from typing import Any
 
 import openpyxl
@@ -82,6 +85,8 @@ _REGION_FALLBACK: dict[str, tuple[str, str]] = {
 
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL = 3600.0
+_DISK_CACHE_TTL = 86400.0
+_DISK_CACHE_DIR = Path(tempfile.gettempdir()) / "kz_osint_kgd_cache"
 
 
 class LayoutChanged(RuntimeError):
@@ -241,6 +246,16 @@ def _load_registry_index(category: str, tax_org_code: str) -> dict[str, list[dic
     if cached and (time.time() - cached[0]) < _CACHE_TTL:
         return cached[1]
 
+    disk_file = _DISK_CACHE_DIR / f"{category}_{tax_org_code}.json"
+    try:
+        if disk_file.exists() and (time.time() - disk_file.stat().st_mtime) < _DISK_CACHE_TTL:
+            idx = json.loads(disk_file.read_text(encoding="utf-8"))
+            if isinstance(idx, dict):
+                _CACHE[cache_key] = (time.time(), idx)
+                return idx
+    except Exception:
+        pass
+
     if category in _EXCEL_CATEGORIES:
         url = f"{_open_base()}/taxpayer-data/export/excel"
     elif category in _PUBLISHED_CATEGORIES:
@@ -248,13 +263,26 @@ def _load_registry_index(category: str, tax_org_code: str) -> dict[str, list[dic
     else:
         raise ValueError(f"Неизвестная категория реестра КГД: {category}")
 
-    r = requests.get(
-        url,
-        params={"language": "rus", "type": category, "taxOrgCode": tax_org_code},
-        headers={"User-Agent": HEADERS["User-Agent"]},
-        timeout=60,
-    )
-    r.raise_for_status()
+    last_exc: Exception | None = None
+    r = None
+    for attempt in range(2):
+        try:
+            r = requests.get(
+                url,
+                params={"language": "rus", "type": category, "taxOrgCode": tax_org_code},
+                headers={"User-Agent": HEADERS["User-Agent"]},
+                timeout=90,
+            )
+            r.raise_for_status()
+            break
+        except requests.exceptions.Timeout as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            raise
+    if r is None and last_exc is not None:
+        raise last_exc
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
@@ -328,6 +356,11 @@ def _load_registry_index(category: str, tax_org_code: str) -> dict[str, list[dic
             index.setdefault(raw_id, []).append(entry)
     wb.close()
     _CACHE[cache_key] = (time.time(), index)
+    try:
+        _DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        disk_file.write_text(json.dumps(index, ensure_ascii=False, default=str), encoding="utf-8")
+    except Exception:
+        pass
     return index
 
 
