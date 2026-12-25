@@ -1,8 +1,8 @@
 """MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
 
 Запуск (stdio):
-    python mcp/server.py              запустить сервер (все 143 инструмента)
-    python mcp/server.py --compact    компактный режим (23 инструмента по темам, с запасом под лимит 28/32)
+    python mcp/server.py              запустить сервер (все 152 инструмента)
+    python mcp/server.py --compact    компактный режим (24 инструмента по темам, с запасом под лимит 28/32)
     python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, экономия ~98% токенов)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
@@ -91,11 +91,22 @@ SOURCES: list[Source] = [
            ("find_datasets", "get_mapping", "query_dataset", "find_company"),
            "Все функции, кроме find_datasets, требуют ключ API в переменной DATA_EGOV_API_KEY."),
     Source("companies", "kgd", "kgd", "https://kgd.gov.kz/ru/pages/info-services/find-taxpayer",
-           "КГД, поиск налогоплательщика", ("find_taxpayer",),
-           "Требует токен API КГД в переменной KGD_PORTAL_TOKEN. Без токена только вручную в браузере."),
+           "КГД, проверка юрлиц по БИН и реестрам неблагонадежных",
+           ("lookup_bin", "check_false_deals", "check_unreliable", "find_taxpayer"),
+           "lookup_bin (базовые реквизиты юрлица по БИН), check_false_deals (фиктивные сделки) и "
+           "check_unreliable (банкроты, бездействующие, лжепредприятия, налоговые долги по региону ДГД) "
+           "работают открыто без токена и капчи; find_taxpayer требует KGD_PORTAL_TOKEN."),
     Source("companies", "elicense", "elicense", "https://elicense.kz/LicensingContent/SimpleSearchLicense",
            "Электронное лицензирование", ("find_licenses",),
            "Только через браузер: форма закрыта капчей. Инструмент возвращает адрес и шаги."),
+    Source("companies", "developers_kz", "developers", "https://homeportal.kz",
+           "Застройщики и ЖК РК (КЖК, Госэкспертиза, Экопортал, черные списки)",
+           ("audit_developer", "search_projects", "get_project", "check_blacklists",
+            "search_expertise", "search_ecoportal"),
+           "Для полной проверки застройщика или ЖК (как с гарантией КЖК, так и в 'серой зоне' до КЖК) "
+           "вызывайте developers_audit_developer: он сам проверяет белый реестр и отставания СМР homeportal.kz, "
+           "4 черных списка (реестр ст. 12-1, незаконные ЖК, гарантийные случаи КЖК, акиматы gov.kz), "
+           "госэкспертизу ПСД qportal.kz, ОВОС ecoportal.kz, КГД, землю ЕГКН, РНУ, enbek и цену Krisha."),
     Source("companies", "eqazyna", "eqazyna", "https://esepte.e-qazyna.kz", "e-Qazyna, Реестр госимущества и торги",
            ("find_state_org", "get_state_org", "get_org_dossier", "search_auctions", "get_auction"),
            "Реестр госорганизаций и компаний с госучастием (esepte.e-qazyna.kz: РГП, КГП, ГУ, АО и ТОО с госучастием, "
@@ -467,6 +478,7 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "news_id_or_slug": ("id", "news_id", "slug", "url"),
     "vacancy_id": ("id", "url"),
     "auction_id": ("id", "auction_number", "number"),
+    "object_id": ("id", "project_id"),
     "announcement_id": ("announcement_number", "number"),
     "lat": ("latitude",),
     "lon": ("longitude", "lng"),
@@ -535,7 +547,7 @@ def _short_action_name(tool_name: str, src_prefix: str, group: str) -> str:
 
 
 def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    """Группирует все 143 функции в 23 инструмента по темам и источникам.
+    """Группирует все 152 функции в 24 инструмента по темам и источникам.
     Укладывается с запасом в общий лимит 32 MCP-инструментов ChatGPT Desktop / Codex
     (с учетом 4 встроенных инструментов node_repl остается <= 28 слотов)."""
     all_tools = load_tools()
@@ -638,7 +650,7 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     """Сверхлегкий режим из 2 инструментов (kz_catalog + kz_call) для экономии контекста (~350 токенов).
-    Дает полный доступ ко всем 30 источникам и 143 функциям по требованию."""
+    Дает полный доступ ко всем 24 тематическим группам и 152 функциям по требованию."""
     all_tools = load_tools()
     by_full: dict[str, tuple[typing.Callable, str, Source]] = {}
     by_alias: dict[str, str] = {}
@@ -721,8 +733,8 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
         (
             "kz_catalog",
             kz_catalog,
-            "Список всех 23 тематических групп (31 источник, 143 инструмента) kz-osint. "
-            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
+            "Список всех 24 тематических групп (32 источника, 152 инструмента) kz-osint. "
+            "Без аргументов выводит все источники; с source='developers'|'zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
             "показывает точные сигнатуры и параметры для kz_call.",
             dummy_src,
         ),
@@ -748,10 +760,13 @@ INSTRUCTIONS = (
     "Если zan_find_npa нашел действующий акт и save_to вернул сохраненный файл с размером, сразу отвечай "
     "пользователю и не трать время на повторные проверки через adilet, index_info и чтение файла через shell. "
     "Резерв: adilet(search_docs/get_doc/find_zan_id).\n"
-    "- Компании РК (биржи, акционеры, отчетность, госучастие, МФЦА): kase(find_issuer), "
+    "- Компании РК (биржи, акционеры, отчетность, госучастие, МФЦА, КГД): kase(find_issuer), "
     "dfo(get_financials/get_audit_reports/get_report_files/download_file), "
     "eqazyna(find_state_org/get_state_org/get_org_dossier/search_auctions для РГП/КГП/АО с госучастием и торгов), "
-    "aifc_aix(find_aifc_company/get_aifc_company/find_aix_issuer/get_aix_security для МФЦА и AIX), data_egov.\n"
+    "aifc_aix(find_aifc_company/get_aifc_company/find_aix_issuer/get_aix_security для МФЦА и AIX), "
+    "data_egov(lookup_bin/check_false_deals/check_unreliable для проверки БИН, банкротов и налоговых долгов КГД без ключа).\n"
+    "- Застройщики, новостройки и ЖК РК (добросовестность, гарантия КЖК, отставания, черные списки, госэкспертиза до КЖК): "
+    "developers(audit_developer, search_projects, get_project, check_blacklists, search_expertise, search_ecoportal).\n"
     "- Госорганы, ведомственные приказы и пресс-релизы: govkz(list_ministries, search_documents, get_document, "
     "search_news, get_structure).\n"
     "- Госзакупки, тендеры, контракты, договоры, техспецификации: zakup(search_contracts с organization='<БИН или название>', "

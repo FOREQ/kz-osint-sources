@@ -350,7 +350,7 @@ class MacOSSimulationTests(unittest.TestCase):
             self.assertLessEqual(len(tools), 28, f"Слишком много compact-инструментов (лимит <= 28 с учетом node_repl): {len(tools)}")
             names = {t["name"] for t in tools}
             for expected in ("zan", "adilet", "kase", "zakup", "nbk", "egkn", "ai_taldau",
-                             "eqazyna", "aifc_aix", "govkz", "enbek", "stat", "nic"):
+                             "eqazyna", "aifc_aix", "govkz", "enbek", "stat", "nic", "developers"):
                 self.assertIn(expected, names)
 
             # Проверяем живой офлайн-вызов через компактный диспетчер

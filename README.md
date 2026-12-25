@@ -24,7 +24,8 @@
 
 | Источник | Ссылка | Доступ | Для чего |
 |---|---|---|---|
-| КГД, поиск налогоплательщика | [kgd.gov.kz](https://kgd.gov.kz/ru/pages/info-services/find-taxpayer) | Без входа, есть капча | Есть ли компания, дата регистрации, статус |
+| КГД, проверка налогоплательщика и реестры | [kgd.gov.kz](https://kgd.gov.kz/ru/pages/info-services/find-taxpayer) | Открытые API БИН, фиктивных сделок и реестров банкротов/должников без ключа | Реквизиты ЮЛ по БИН, банкроты, бездействующие, фиктивные сделки, налоговые долги |
+| Застройщики и ЖК РК (КЖК, Госэкспертиза, Экопортал) | [homeportal.kz](https://homeportal.kz), [qportal.kz](https://qportal.kz), [ecoportal.kz](https://ecoportal.kz) | Без входа | Сквозной аудит застройщиков (КЖК/БВУ/МИО, отставания СМР, 4 черных списка, экспертиза ПСД, ОВОС) |
 | Депозитарий финансовой отчетности | [opi.dfo.kz](https://opi.dfo.kz/ru/opi) | Без входа, поиск в разделе «Объекты» | Годовая отчетность АО и организаций публичного интереса |
 | KASE, эмитенты | [kase.kz](https://kase.kz/ru/listing/issuers) | Без входа | Отчетность и аффилированные лица листинговых компаний |
 | e-Qazyna, Реестр госимущества и торги | [esepte.e-qazyna.kz](https://esepte.e-qazyna.kz), [sauda.e-qazyna.kz](https://sauda.e-qazyna.kz) | Без входа | РГП, КГП, АО/ТОО с госучастием, досье и открытые торги (аренда, приватизация, земля, недра) |
@@ -96,7 +97,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 143 инструмента по 30 источникам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 152 инструмента по 32 модулям (24 тематических инструмента в `--compact`).
 
 ```
 kz-osint-sources/
@@ -127,8 +128,9 @@ kz-osint-sources/
 | `companies/kase.py` | KASE, эмитенты | 9 | `kase_list_issuers`, `kase_find_issuer`, `kase_get_issuer`, `kase_get_shareholders`, `kase_get_fin_data`, `kase_get_profiles`, `kase_get_documents`, `kase_get_securities`, `kase_get_news` |
 | `companies/dfo_opi.py` | Депозитарий финансовой отчетности | 10 | `dfo_get_financials`, `dfo_get_audit_reports`, `dfo_get_report_files`, `dfo_download_file`, `dfo_find_company`, `dfo_get_report_types`, `dfo_get_reports`, `dfo_get_report_sections`, `dfo_get_profile_page`, `dfo_company_reports` |
 | `companies/data_egov.py` | Портал открытых данных | 4 | `data_egov_find_datasets`, `data_egov_get_mapping`, `data_egov_query_dataset`, `data_egov_find_company` |
-| `companies/kgd.py` | КГД, поиск налогоплательщика | 1 | `kgd_find_taxpayer` |
+| `companies/kgd.py` | КГД, открытые проверки БИН и реестры неблагонадежных | 4 | `kgd_lookup_bin`, `kgd_check_false_deals`, `kgd_check_unreliable`, `kgd_find_taxpayer` |
 | `companies/elicense.py` | Электронное лицензирование | 1 | `elicense_find_licenses` |
+| `companies/developers_kz.py` | Застройщики и ЖК РК (КЖК, qportal, ecoportal, акиматы) | 6 | `developers_audit_developer`, `developers_search_projects`, `developers_get_project`, `developers_check_blacklists`, `developers_search_expertise`, `developers_search_ecoportal` |
 | `companies/eqazyna.py` | e-Qazyna, Реестр госимущества и торги | 5 | `eqazyna_find_state_org`, `eqazyna_get_state_org`, `eqazyna_get_org_dossier`, `eqazyna_search_auctions`, `eqazyna_get_auction` |
 | `companies/aifc_aix.py` | МФЦА (AIFC) и биржа AIX | 6 | `aifc_aix_find_aifc_company`, `aifc_aix_get_aifc_company`, `aifc_aix_list_aix_securities`, `aifc_aix_find_aix_issuer`, `aifc_aix_get_aix_security`, `aifc_aix_get_aix_announcements` |
 | `companies/stat_juridical.py` | Бизнес-регистр БНС РК (СБР и КАТО) | 3 | `stat_jur_get_company`, `stat_jur_list_rcuts`, `stat_jur_get_kato` |
@@ -195,7 +197,7 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 23 компактных инструмента) и установит навык `kz-factcheck` в `~/.codex/skills/`.
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 24 компактных инструмента) и установит навык `kz-factcheck` в `~/.codex/skills/`.
 
 ### Установка из клона репозитория
 
@@ -266,7 +268,7 @@ python mcp/selfcheck.py kase nbk # только выбранные источн�
 
 На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
 
-Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 143 функции в 23 инструмента, чтобы с запасом уложиться в общий лимит 32 инструментов ChatGPT Desktop / Codex вместе с `node_repl`):
+Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 152 функции в 24 инструмента, чтобы с запасом уложиться в общий лимит 32 инструментов ChatGPT Desktop / Codex вместе с `node_repl`):
 
 ```toml
 [mcp_servers.kz-osint]
@@ -286,9 +288,9 @@ KGD_PORTAL_TOKEN = ""
 
 | Режим запуска | Инструментов | Размер схемы | Примерно токенов | Когда использовать |
 |---|---:|---:|---:|---|
-| `python mcp/server.py` | 143 | ~100 КБ | ~33 000 | Клиенты с Tool Search / кэшированием (Grok, Claude Code, Antigravity) |
-| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 23 | ~34 КБ | ~11 000 (-67%) | ChatGPT Desktop / Codex (укладывается в лимит 28/32 с учетом `node_repl`, по умолчанию в `mcp.json`) |
-| `python mcp/server.py --minimal` (`KZ_OSINT_MINIMAL=1`) | 2 | ~920 Б | ~310 (-99%) | Максимальная экономия контекста (`kz_catalog` + `kz_call` с доступом ко всем 143 функциям) |
+| `python mcp/server.py` | 152 | ~106 КБ | ~35 000 | Клиенты с Tool Search / кэшированием (Grok, Claude Code, Antigravity) |
+| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 24 | ~36 КБ | ~12 000 (-66%) | ChatGPT Desktop / Codex (укладывается в лимит 28/32 с учетом `node_repl`, по умолчанию в `mcp.json`) |
+| `python mcp/server.py --minimal` (`KZ_OSINT_MINIMAL=1`) | 2 | ~950 Б | ~320 (-99%) | Максимальная экономия контекста (`kz_catalog` + `kz_call` с доступом ко всем 152 функциям) |
 
 ### Подключение как плагин и маркетплейс
 

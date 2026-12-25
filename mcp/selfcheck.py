@@ -23,6 +23,8 @@ CHECKS = {
     "kase": ("find_issuer", {"query": "KZTK"}),
     "dfo": ("find_company", {"bin_or_name": "941240000193"}),
     "data_egov": ("find_datasets", {"text": "юридических лиц"}),
+    "kgd": ("lookup_bin", {"bin_number": "941240000193"}),
+    "developers": ("search_projects", {"query": "FORTIS", "region": "Астана", "limit": 2}),
     "eqazyna": ("find_state_org", {"bin_or_name": "000740000728"}),
     "aifc_aix": ("find_aifc_company", {"query": "Solidcore", "limit": 5}),
     "stat_jur": ("list_rcuts", {"limit": 3}),
@@ -50,7 +52,7 @@ CHECKS = {
     "whoiskz": ("whois_whoiskz", {"domain": "egov.kz"}),
 }
 # Нужен ключ или только браузер: не проверяются автоматически.
-SKIPPED = {"kgd": "нужен KGD_PORTAL_TOKEN", "elicense": "только через браузер (капча)",
+SKIPPED = {"elicense": "только через браузер (капча)",
            "hoster": "только через браузер (автоматический доступ запрещен)"}
 
 

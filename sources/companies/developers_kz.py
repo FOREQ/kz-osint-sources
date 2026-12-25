@@ -1,0 +1,1138 @@
+"""Комплексная проверка застройщиков и ЖК Казахстана по открытым реестрам.
+
+Что проверено 25.12.2026 (без входа, без ЭЦП и без обхода капч):
+- Жилищный портал / Казреестр АО КЖК (https://api.homeportal.kz/api/v1/):
+  - POST /getobjects - реестр законных ЖК (гарантия КЖК, БВУ, разрешение МИО),
+  - GET /objects-detail/{id} - карточка ЖК по очередям/пятнам, БИН застройщика и УК, кадастр ЗУ,
+  - GET /public/objects/{id}/reports - ход СМР, отставание в днях, число зарегистрированных ДДУ,
+  - POST /illegal-objects - список проблемных/незаконных ЖК без разрешений,
+  - GET /developer-blacklist - Республиканский реестр недобросовестных застройщиков (ст. 12-1, бан на 3 года).
+- АО КЖК (https://khc.kz/api/houses?city=...&status=3) - объекты со статусом "Гарантийный случай".
+- Единый строительный портал (https://gateway.qportal.kz/api/main/ProjectRegistry/) -
+  30 700+ проектов комплексной госэкспертизы (включая частные ЖК), № заключений и ТЭП.
+- Экопортал (https://ecoportal.kz/Rubric/PublicService/Index) - реестр ЗОНД/скрининга/ОВОС по регионам.
+- Официальные черные списки ЖК акиматов Алматы и Шымкента через gov.kz.
+- Сквозной аудит audit_developer объединяет перечисленные реестры с ЕГКН (целевое назначение земли),
+  открытыми эндпоинтами КГД (БИН и фиктивные сделки), РНУ госзакупок, вакансиями enbek.kz,
+  медианой цен Krisha и возрастом домена WHOIS.
+
+Персональные данные частных лиц (ИИН, личные телефоны, домашние адреса) не собираются.
+"""
+from __future__ import annotations
+
+import html as html_lib
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE = "https://api.homeportal.kz/api/v1"
+HOMEPORTAL_WEB = "https://homeportal.kz"
+KHC_API = "https://khc.kz/api"
+QPORTAL_API = "https://gateway.qportal.kz/api/main/ProjectRegistry"
+ECOPORTAL_BASE = "https://ecoportal.kz"
+KGD_OPEN_API = "https://kgd.gov.kz/services/isnaportal/open-api"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (kz-osint-sources)",
+    "Accept": "application/json, text/html;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ru-RU,ru;q=0.9",
+}
+TIMEOUT = 30
+
+_SOURCES_ROOT = Path(__file__).resolve().parent.parent
+
+_HOMEPORTAL_REGIONS: dict[str, int] = {
+    "астана": 1,
+    "нур-султан": 1,
+    "astana": 1,
+    "алматы": 2,
+    "almaty": 2,
+    "шымкент": 17,
+    "shymkent": 17,
+}
+
+_KHC_CITIES: dict[str, tuple[int, str]] = {
+    "астана": (47, "г. Астана"),
+    "нур-султан": (47, "г. Астана"),
+    "astana": (47, "г. Астана"),
+    "алматы": (46, "г. Алматы"),
+    "almaty": (46, "г. Алматы"),
+    "шымкент": (45, "г. Шымкент"),
+    "shymkent": (45, "г. Шымкент"),
+}
+
+_ECOPORTAL_OBLASTS: dict[str, tuple[int, str]] = {
+    "астана": (57354, "г. Астана"),
+    "нур-султан": (57354, "г. Астана"),
+    "astana": (57354, "г. Астана"),
+    "алматы": (57358, "г. Алматы"),
+    "almaty": (57358, "г. Алматы"),
+    "шымкент": (57550, "г. Шымкент"),
+    "shymkent": (57550, "г. Шымкент"),
+    "акмолинская": (57353, "Акмолинская область"),
+    "актюбинская": (57355, "Актюбинская область"),
+    "алматинская": (57356, "Алматинская область"),
+    "атырауская": (57357, "Атырауская область"),
+    "карагандинская": (57360, "Карагандинская область"),
+    "костанайская": (57361, "Костанайская область"),
+    "мангистауская": (57363, "Мангистауская область"),
+    "павлодарская": (57364, "Павлодарская область"),
+    "туркестанская": (57366, "Туркестанская область"),
+}
+
+_ECOPORTAL_KINDS: dict[str, str] = {
+    "": "",
+    "all": "",
+    "все": "",
+    "охват": "1",
+    "сфера": "1",
+    "1": "1",
+    "скрининг": "4",
+    "зонд": "4",
+    "4": "4",
+    "овос": "7",
+    "отчет": "7",
+    "7": "7",
+}
+
+_AKIMAT_BLACKLIST_NEWS: dict[str, tuple[str, str]] = {
+    "алматы": ("1033578", "2025-07-12"),
+    "шымкент": ("884013", "2024-11-15"),
+}
+
+_CACHE: dict[str, tuple[float, Any]] = {}
+_CACHE_TTL = 1800.0
+
+
+class LayoutChanged(RuntimeError):
+    """Структура ответа сайта изменилась."""
+
+
+def _cache_get(key: str) -> Any:
+    entry = _CACHE.get(key)
+    if entry and (time.time() - entry[0]) < _CACHE_TTL:
+        return entry[1]
+    return None
+
+
+def _cache_set(key: str, value: Any) -> Any:
+    _CACHE[key] = (time.time(), value)
+    return value
+
+
+def _clean_bin(value: str | int | None) -> str:
+    digits = re.sub(r"\D+", "", str(value or ""))
+    return digits if len(digits) == 12 else ""
+
+
+def _norm(value: Any) -> str:
+    return " ".join(str(value or "").lower().replace("\u0451", "е").split())
+
+
+def _ru_text(val: Any) -> str:
+    if isinstance(val, dict):
+        for k in ("ru", "name_ru", "name", "kk", "en"):
+            if val.get(k):
+                return str(val[k]).strip()
+        return ""
+    return str(val or "").strip()
+
+
+def _resolve_homeportal_region(region: str | int | None) -> int | None:
+    if region is None or str(region).strip() == "":
+        return None
+    raw = str(region).strip()
+    if raw.isdigit():
+        return int(raw)
+    low = _norm(raw)
+    for k, rid in _HOMEPORTAL_REGIONS.items():
+        if k in low:
+            return rid
+    regions = _cache_get("hp_regions")
+    if regions is None:
+        r = requests.get(f"{BASE}/regions", headers=HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+        regions = data.get("data", data) if isinstance(data, dict) else data
+        _cache_set("hp_regions", regions if isinstance(regions, list) else [])
+    for item in regions or []:
+        if not isinstance(item, dict):
+            continue
+        name = _norm(_ru_text(item.get("name") or item.get("title") or item))
+        if low in name:
+            rid = item.get("id")
+            if rid is not None:
+                return int(rid)
+    return None
+
+
+def _unwrap_list(data: Any) -> list[dict]:
+    if isinstance(data, list):
+        return [x for x in data if isinstance(x, dict)]
+    if isinstance(data, dict):
+        for key in ("data", "items", "objects", "results", "list"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return [x for x in val if isinstance(x, dict)]
+            if isinstance(val, dict):
+                for subkey in ("objects", "data", "items", "results", "list"):
+                    sub = val.get(subkey)
+                    if isinstance(sub, list):
+                        return [x for x in sub if isinstance(x, dict)]
+    return []
+
+
+def search_projects(query: str = "", region: str = "", authority: str = "", limit: int = 15) -> dict:
+    """Поиск законных ЖК на Жилищном портале АО КЖК (homeportal.kz / Казреестр).
+    query: название ЖК, застройщика или 12-значный БИН (застройщика или уполномоченной компании).
+    region: регион/город (например 'Астана', 'Алматы', 'Шымкент' или пусто для всей РК).
+    authority: фильтр по типу защиты ('кжк', 'бву', 'мио').
+    Возвращает список ЖК с БИН застройщика и SPV, типом разрешения и адресом."""
+    q = str(query or "").strip()
+    q_bin = _clean_bin(q)
+    rid = _resolve_homeportal_region(region)
+    payload: dict[str, Any] = {}
+    if rid is not None:
+        payload["region_id"] = rid
+    if q and not q_bin:
+        payload["search"] = q
+
+    r = requests.post(f"{BASE}/getobjects", json=payload, headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    rows = _unwrap_list(r.json())
+
+    # Если серверный search не нашел (например при поиске по БИН или названию компании),
+    # перебираем полный список региона/РК и фильтруем локально.
+    if not rows and q:
+        fallback_payload = {"region_id": rid} if rid is not None else {}
+        r2 = requests.post(f"{BASE}/getobjects", json=fallback_payload, headers=HEADERS, timeout=TIMEOUT)
+        r2.raise_for_status()
+        rows = _unwrap_list(r2.json())
+
+    auth_q = _norm(authority)
+    q_low = _norm(q)
+    matched: list[dict] = []
+    for item in rows:
+        dev_bin = _clean_bin(item.get("bin"))
+        auth_bin = _clean_bin(item.get("authorizedBin"))
+        auth_name = str(item.get("authority") or "").strip()
+        if auth_q and auth_q not in _norm(auth_name):
+            continue
+        if q_bin:
+            if q_bin not in (dev_bin, auth_bin):
+                continue
+        elif q_low:
+            hay = _norm(" ".join([
+                str(item.get("name") or ""),
+                str(item.get("developerName") or ""),
+                str(item.get("authorizedName") or ""),
+                str(item.get("address") or ""),
+            ]))
+            if q_low not in hay:
+                continue
+        oid = item.get("id")
+        slug = item.get("slug") or oid
+        matched.append({
+            "id": oid,
+            "name": str(item.get("name") or "").strip(),
+            "authority": auth_name,
+            "developer_name": str(item.get("developerName") or "").strip(),
+            "developer_bin": dev_bin,
+            "authorized_name": str(item.get("authorizedName") or "").strip(),
+            "authorized_bin": auth_bin,
+            "region": _ru_text(item.get("region")),
+            "address": str(item.get("address") or "").strip(),
+            "latitude": item.get("latitude"),
+            "longitude": item.get("longitude"),
+            "url": f"{HOMEPORTAL_WEB}/ru/objects/{slug}" if slug else HOMEPORTAL_WEB,
+        })
+
+    cap = max(1, min(int(limit or 15), 50))
+    return {
+        "query": q,
+        "region": region or "вся РК",
+        "total": len(matched),
+        "returned": min(len(matched), cap),
+        "items": matched[:cap],
+    }
+
+
+def _pick_latest_report(raw: Any) -> dict | None:
+    if isinstance(raw, dict) and isinstance(raw.get("data"), dict):
+        raw = raw["data"]
+    items = _unwrap_list(raw)
+    if not items and isinstance(raw, dict):
+        if any(k in raw for k in ("construction_delay_days", "actual_cmr_completion_percent", "project_completion_percent")):
+            items = [raw]
+    if not items:
+        return None
+    def _sort_key(rec: dict) -> tuple[int, int, int]:
+        try:
+            return (int(rec.get("report_year") or 0), int(rec.get("report_month") or 0), int(rec.get("report_day") or 0))
+        except Exception:
+            return (0, 0, 0)
+    latest = sorted(items, key=_sort_key)[-1]
+    y, m, d = latest.get("report_year"), latest.get("report_month"), latest.get("report_day")
+    rep_date = f"{int(y):04d}-{int(m):02d}-{int(d):02d}" if (y and m and d) else str(latest.get("report_date") or "")
+    return {
+        "report_date": rep_date,
+        "project_completion_percent": latest.get("project_completion_percent"),
+        "planned_cmr_percent": latest.get("planned_cmr_completion_percent"),
+        "actual_cmr_percent": latest.get("actual_cmr_completion_percent"),
+        "cmr_deviation_percent": latest.get("cmr_completion_deviation_percent"),
+        "construction_delay_days": latest.get("construction_delay_days"),
+        "funds_utilization_percent": latest.get("funds_utilization_percent"),
+        "signed_equity_contracts_count": latest.get("signed_equity_contracts_count"),
+        "total_flats_count": latest.get("total_flats_count"),
+    }
+
+
+def get_project(object_id: int | str, include_reports: bool = True) -> dict:
+    """Полная карточка законного ЖК на homeportal.kz: очереди/пятна (blocks), БИН застройщика и SPV,
+    кадастровый номер ЗУ, банк (БВУ), технадзор, а также ход СМР и отставание в днях."""
+    oid = str(object_id or "").strip()
+    if not oid.isdigit():
+        raise ValueError("object_id должен быть числовым ID объекта с homeportal.kz (из search_projects)")
+    r = requests.get(f"{BASE}/objects-detail/{oid}", headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    raw = r.json()
+    if not isinstance(raw, dict):
+        raise LayoutChanged("Неожиданный формат карточки homeportal.kz")
+    data = raw.get("data", raw) if isinstance(raw.get("data"), dict) else raw
+
+    basic = data.get("basicData") or {}
+    comp = data.get("companyData") or {}
+    obj = data.get("objectData") or {}
+    loc = data.get("locationData") or {}
+    apts = data.get("apartmentData") or []
+
+    def _clean_company(entry: Any) -> dict | None:
+        if not isinstance(entry, dict):
+            return None
+        name = str(entry.get("name") or "").strip()
+        bin_val = _clean_bin(entry.get("bin"))
+        if not name and not bin_val:
+            return None
+        out = {"name": name, "bin": bin_val}
+        if entry.get("develpoer_website") or entry.get("website"):
+            out["website"] = str(entry.get("develpoer_website") or entry.get("website")).strip()
+        return out
+
+    blocks: list[dict] = []
+    if isinstance(apts, list):
+        for blk in apts[:30]:
+            if not isinstance(blk, dict):
+                continue
+            blocks.append({
+                "spot_number": blk.get("spot_number") or blk.get("name"),
+                "no_of_apartments": blk.get("no_of_apartments"),
+                "no_of_apartments_sold": blk.get("no_of_apartments_sold"),
+                "interior_finishing": _ru_text(blk.get("interior_finishing")),
+            })
+
+    progress = None
+    if include_reports:
+        try:
+            rr = requests.get(f"{BASE}/public/objects/{oid}/reports", headers=HEADERS, timeout=TIMEOUT)
+            if rr.status_code == 200:
+                progress = _pick_latest_report(rr.json())
+        except Exception:
+            progress = None
+
+    return {
+        "id": int(oid),
+        "basic": {
+            "name": str(basic.get("name") or "").strip(),
+            "authority": _ru_text(basic.get("authority")),
+            "warranty_number": basic.get("warranty_number"),
+            "issue_date": basic.get("issue_date"),
+            "start_date": basic.get("start_date"),
+            "commissioning_date": basic.get("commissioning_date"),
+            "bank_stb": basic.get("name_of_stb"),
+            "region": _ru_text(basic.get("region")),
+            "city": _ru_text(basic.get("city")),
+            "address": basic.get("address"),
+            "act_number": basic.get("act_number"),
+            "act_date": basic.get("act_date"),
+            "link_to_report": basic.get("link_to_report"),
+        },
+        "companies": {
+            "developer": _clean_company(comp.get("developerData") or basic.get("developerData")),
+            "authorized_spv": _clean_company(comp.get("authorizedData")),
+            "author_supervision": _clean_company(comp.get("supervisingData")),
+            "tech_supervision": _clean_company(comp.get("technicalSupervisingData")),
+        },
+        "object": {
+            "no_of_houses": obj.get("no_of_houses"),
+            "no_of_floors": obj.get("no_of_floors"),
+            "comfort_class": _ru_text(obj.get("comfort_class")),
+            "parking_places": obj.get("amount_of_parking_places"),
+        },
+        "blocks": blocks,
+        "location": {
+            "cadastral_number": str(loc.get("cadastral_number") or "").strip(),
+            "latitude": loc.get("latitude"),
+            "longitude": loc.get("longitude"),
+        },
+        "progress": progress,
+    }
+
+
+def _fetch_akimat_blacklist_lines(city_key: str) -> tuple[str, list[str]]:
+    cache_key = f"akimat_bl_{city_key}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    news_id, pub_date = _AKIMAT_BLACKLIST_NEWS[city_key]
+    law_dir = str(_SOURCES_ROOT / "law")
+    if law_dir not in sys.path:
+        sys.path.append(law_dir)
+    import gov_kz  # type: ignore  # noqa: PLC0415
+
+    item = gov_kz.get_news_item(news_id, kind="news", max_chars=25000)
+    text = str(item.get("text") or "")
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        if re.match(r"^\d+[\.\)]\s+", line) or any(tok in line for tok in ("ЖК ", "МЖК ", "КД ", "МЖД ", "ТК ")):
+            lines.append(line)
+    res = (pub_date, lines)
+    return _cache_set(cache_key, res)
+
+
+def check_blacklists(query: str = "", bin_number: str = "", region: str = "") -> dict:
+    """Проверка застройщика или ЖК сразу по 4 открытым стоп-листам РК:
+    1) Республиканский реестр недобросовестных застройщиков ст. 12-1 (бан на 3 года, homeportal.kz),
+    2) Список незаконных / проблемных ЖК без разрешений (homeportal.kz),
+    3) Объекты со статусом 'Гарантийный случай' (khc.kz),
+    4) Официальные черные списки проблемных ЖК акиматов Алматы и Шымкента (gov.kz)."""
+    q = str(query or "").strip()
+    q_low = _norm(q)
+    target_bin = _clean_bin(bin_number) or _clean_bin(q)
+    reg_low = _norm(region)
+
+    def _matches(text_parts: list[Any], item_bin: str = "") -> bool:
+        if target_bin:
+            if item_bin and target_bin == _clean_bin(item_bin):
+                return True
+            if not q_low or q_low == target_bin:
+                return False
+        if not q_low:
+            return True
+        hay = _norm(" ".join(str(x or "") for x in text_parts))
+        return q_low in hay
+
+    # 1. Республиканский реестр ст. 12-1 (homeportal.kz)
+    bl_matches: list[dict] = []
+    bl_error = ""
+    try:
+        r = requests.get(
+            f"{BASE}/developer-blacklist",
+            params={"is_paginate": 1, "page": 1, "per_page": 100},
+            headers=HEADERS,
+            timeout=TIMEOUT,
+        )
+        r.raise_for_status()
+        rows = _unwrap_list(r.json())
+        for row in rows:
+            r_bin = _clean_bin(row.get("bin"))
+            r_reg = _ru_text(row.get("region"))
+            if reg_low and reg_low not in _norm(r_reg) and reg_low not in _norm(row.get("address")):
+                if not target_bin and not q_low:
+                    continue
+            if _matches([row.get("name"), row.get("address"), r_reg], r_bin):
+                rec = {
+                    "id": row.get("id"),
+                    "name": row.get("name"),
+                    "bin": r_bin,
+                    "region": r_reg,
+                    "address": row.get("address"),
+                    "registry_date": row.get("registry_date"),
+                    "registry_until": row.get("registry_until"),
+                }
+                if len(bl_matches) < 5 and row.get("id"):
+                    try:
+                        ro = requests.get(
+                            f"{BASE}/developer-blacklist/{row['id']}/objects",
+                            headers=HEADERS,
+                            timeout=TIMEOUT,
+                        )
+                        if ro.status_code == 200:
+                            objs = _unwrap_list(ro.json())
+                            rec["objects"] = [
+                                {
+                                    "name": o.get("name_ru") or o.get("name") or o.get("name_kk"),
+                                    "address": o.get("address_ru") or o.get("address"),
+                                }
+                                for o in objs[:10]
+                            ]
+                    except Exception:
+                        pass
+                bl_matches.append(rec)
+    except Exception as exc:
+        bl_error = str(exc)[:200]
+
+    # 2. Незаконные ЖК без разрешений (homeportal.kz)
+    illegal_matches: list[dict] = []
+    illegal_error = ""
+    try:
+        for page in (1, 2, 3):
+            r = requests.post(f"{BASE}/illegal-objects", params={"page": page}, headers=HEADERS, timeout=TIMEOUT)
+            r.raise_for_status()
+            rows = _unwrap_list(r.json())
+            if not rows:
+                break
+            for row in rows:
+                r_bin = _clean_bin(row.get("bin") or row.get("developer_bin"))
+                r_reg = _ru_text(row.get("region"))
+                if reg_low and not target_bin and not q_low and reg_low not in _norm(r_reg):
+                    continue
+                if _matches([
+                    row.get("building_name"),
+                    row.get("residential_complex"),
+                    row.get("name"),
+                    row.get("developer_name"),
+                    row.get("address"),
+                ], r_bin):
+                    illegal_matches.append({
+                        "id": row.get("id"),
+                        "building_name": row.get("building_name") or row.get("residential_complex") or row.get("name"),
+                        "developer_name": row.get("developer_name") or row.get("name"),
+                        "developer_bin": r_bin,
+                        "region": r_reg,
+                        "address": row.get("address"),
+                        "apz_number": row.get("apz_number"),
+                        "expertise_number": row.get("expertise_number"),
+                        "notification_number": row.get("notification_number"),
+                    })
+            if len(rows) < 15:
+                break
+    except Exception as exc:
+        illegal_error = str(exc)[:200]
+
+    # 3. Гарантийные случаи КЖК (khc.kz, status=3)
+    warranty_cases: list[dict] = []
+    khc_error = ""
+    try:
+        target_cities: list[tuple[int, str]] = []
+        if reg_low:
+            for k, pair in _KHC_CITIES.items():
+                if k in reg_low and pair not in target_cities:
+                    target_cities.append(pair)
+        if not target_cities:
+            target_cities = [(47, "г. Астана"), (46, "г. Алматы"), (45, "г. Шымкент")]
+        for cid, cname in target_cities:
+            r = requests.get(
+                f"{KHC_API}/houses",
+                params={"city": cid, "lang": "ru", "status": 3},
+                headers=HEADERS,
+                timeout=TIMEOUT,
+            )
+            if r.status_code != 200:
+                continue
+            rows = _unwrap_list(r.json())
+            for row in rows:
+                name = str(row.get("NAME") or row.get("name") or "").strip()
+                if q_low and q_low not in _norm(name):
+                    continue
+                warranty_cases.append({"id": row.get("ID"), "name": name, "city": cname, "status": "Гарантийный случай"})
+    except Exception as exc:
+        khc_error = str(exc)[:200]
+
+    # 4. Черные списки акиматов на gov.kz (Алматы, Шымкент)
+    akimat_matches: list[dict] = []
+    akimat_error = ""
+    if q_low and q_low != target_bin:
+        try:
+            check_cities = [k for k in _AKIMAT_BLACKLIST_NEWS if not reg_low or k in reg_low]
+            for ckey in check_cities:
+                pub_date, lines = _fetch_akimat_blacklist_lines(ckey)
+                for ln in lines:
+                    if q_low in _norm(ln):
+                        akimat_matches.append({"city": ckey, "list_date": pub_date, "entry": ln})
+        except Exception as exc:
+            akimat_error = str(exc)[:200]
+
+    total_hits = len(bl_matches) + len(illegal_matches) + len(warranty_cases) + len(akimat_matches)
+    out: dict[str, Any] = {
+        "query": q,
+        "bin": target_bin,
+        "region": region or "вся РК",
+        "total_hits": total_hits,
+        "republic_blacklist_art12_1": bl_matches[:20],
+        "homeportal_illegal_objects": illegal_matches[:20],
+        "khc_warranty_cases": warranty_cases[:20],
+        "akimat_blacklists_govkz": akimat_matches[:20],
+    }
+    errors = {k: v for k, v in {
+        "blacklist": bl_error, "illegal": illegal_error, "khc": khc_error, "akimat": akimat_error,
+    }.items() if v}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def search_expertise(query: str = "", customer: str = "", bin_number: str = "",
+                     limit: int = 10, include_details: bool = True) -> dict:
+    """Поиск проектов и заключений комплексной госэкспертизы ПСД на qportal.kz (ЕПСЭД 2.0, 2026+).
+    Ключевой ранний сигнал ДО получения гарантии КЖК: показывает, прошел ли ЖК госэкспертизу
+    и кто заказчик (включая частные коммерческие проекты с негосударственными инвестициями)."""
+    q = str(query or "").strip()
+    cust = str(customer or "").strip()
+    target_bin = _clean_bin(bin_number)
+    if not q and not cust and not target_bin:
+        raise ValueError("Укажите query (название ЖК/адрес), customer (заказчик) или bin_number")
+
+    cap = max(1, min(int(limit or 10), 25))
+    take = max(cap * 4, 40) if target_bin else max(cap, 15)
+    body: dict[str, Any] = {"take": take, "skip": 0}
+    if q:
+        body["projectName"] = q
+    if cust:
+        body["customerName"] = cust
+
+    r = requests.post(f"{QPORTAL_API}/search", json=body, headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    raw = r.json()
+    if not isinstance(raw, dict):
+        raise LayoutChanged("Неожиданный формат ответа qportal.kz")
+    items_raw = raw.get("items") or raw.get("data") or []
+    total_server = raw.get("total", len(items_raw))
+
+    filtered: list[dict] = []
+    for item in items_raw:
+        if not isinstance(item, dict):
+            continue
+        c_bin = _clean_bin(item.get("customerBin"))
+        if target_bin and c_bin != target_bin:
+            continue
+        filtered.append(item)
+
+    results: list[dict] = []
+    for idx, item in enumerate(filtered[:cap]):
+        rec: dict[str, Any] = {
+            "project_id": item.get("projectId"),
+            "project_code": item.get("projectCode"),
+            "project_name": _ru_text(item.get("projectName")) or str(item.get("constructionObjectName") or "").strip(),
+            "location": _ru_text(item.get("location")) or _ru_text(item.get("addressName")),
+            "customer_name": _ru_text(item.get("customerName")),
+            "customer_bin": _clean_bin(item.get("customerBin")),
+            "designer_name": _ru_text(item.get("designerName")),
+            "financing_source": _ru_text(item.get("financingSourceName")),
+            "stage": _ru_text(item.get("projectStageName")),
+            "expertise_count": item.get("qtyComplexExpertiseApplication"),
+        }
+        if include_details and idx < 3 and item.get("projectId"):
+            try:
+                ri = requests.post(
+                    f"{QPORTAL_API}/projectInfo",
+                    json={
+                        "projectId": item["projectId"],
+                        "projectStageStepId": item.get("projectStageStepId") or "design",
+                    },
+                    headers=HEADERS,
+                    timeout=TIMEOUT,
+                )
+                if ri.status_code == 200:
+                    info = ri.json()
+                    apps = info.get("complexExpertiseApplications") or []
+                    rec["conclusions"] = [
+                        {
+                            "expertise_number": a.get("expertiseNumber"),
+                            "conclusion_number": a.get("conclusionNumber"),
+                            "conclusion_date": a.get("conclusionDate"),
+                            "status": _ru_text(a.get("statusName")),
+                            "expert_org": _ru_text(a.get("contractPlace")),
+                        }
+                        for a in apps[:5]
+                        if isinstance(a, dict)
+                    ]
+                    teps = info.get("technicalGroupParameters") or []
+                    rec["teps"] = [
+                        {
+                            "name": _ru_text(t.get("name") or t.get("parameterName")),
+                            "value": t.get("recommendedValue") or t.get("declaredValue") or t.get("value"),
+                            "unit": _ru_text(t.get("unitName") or t.get("unit")),
+                        }
+                        for t in teps[:6]
+                        if isinstance(t, dict) and (t.get("recommendedValue") or t.get("declaredValue") or t.get("value"))
+                    ]
+            except Exception:
+                pass
+        results.append(rec)
+
+    return {
+        "query": q,
+        "customer": cust,
+        "bin": target_bin,
+        "total_server": total_server,
+        "returned": len(results),
+        "items": results,
+    }
+
+
+def search_ecoportal(query: str = "", region: str = "Астана", kind: str = "", limit: int = 10) -> dict:
+    """Поиск заявлений о намечаемой деятельности (ЗОНД), скрининга и ОВОС на ecoportal.kz.
+    Всегда фильтрует по региону (oblastId), чтобы не загружать 43 МБ общереспубликанского списка.
+    Помогает проверить, проходила ли стройка экологические процедуры ДО начала котлована."""
+    reg_low = _norm(region or "Астана")
+    oblast_id, oblast_name = 57354, "г. Астана"
+    for k, pair in _ECOPORTAL_OBLASTS.items():
+        if k in reg_low:
+            oblast_id, oblast_name = pair
+            break
+
+    kind_code = _ECOPORTAL_KINDS.get(_norm(kind), "")
+    params: dict[str, Any] = {"oblastId": oblast_id}
+    if kind_code:
+        params["kindId"] = kind_code
+
+    cache_key = f"eco_{oblast_id}_{kind_code}"
+    parsed = _cache_get(cache_key)
+    if parsed is None:
+        r = requests.get(
+            f"{ECOPORTAL_BASE}/Rubric/PublicService/Index",
+            params=params,
+            headers=HEADERS,
+            timeout=45,
+        )
+        r.raise_for_status()
+        soup = BeautifulSoup(html_lib.unescape(r.text), "html.parser")
+        parsed = []
+        for a in soup.select("a[href*='PublicServiceDetails']"):
+            href = a.get("href") or ""
+            m_id = re.search(r"id=(\d+)", href)
+            if not m_id:
+                continue
+            item_id = m_id.group(1)
+            container = a.find_parent("tr") or a.find_parent("div", class_=re.compile("card|item|row|panel", re.I)) or a.parent
+            text = " ".join(container.get_text(" ", strip=True).split()) if container else a.get_text(" ", strip=True)
+            title = " ".join(a.get_text(" ", strip=True).split())
+            if _norm(title) in ("подробнее", "детали", ""):
+                m_ent = re.search(r"(?:Осталось кол-во дней:\s*\d+|Срок истек)\s+(.+?)(?:\s+Вид:|\s+Подробнее|$)", text)
+                title = m_ent.group(1).strip(" ,") if m_ent else text[:160]
+            m_date = re.search(r"\b(\d{2}[./]\d{2}[./]\d{4})\b", text)
+            m_reg = re.search(r"\b(\d{11,})\b", text)
+            parsed.append({
+                "id": item_id,
+                "reg_number": m_reg.group(1) if m_reg else "",
+                "name": title[:180],
+                "summary": text[:280],
+                "date": m_date.group(1) if m_date else "",
+                "url": f"{ECOPORTAL_BASE}/Rubric/PublicService/PublicServiceDetails?id={item_id}",
+            })
+        _cache_set(cache_key, parsed)
+
+    q_low = _norm(query)
+    if q_low:
+        matched = [x for x in parsed if q_low in _norm(x["summary"]) or q_low in _norm(x["name"])]
+    else:
+        matched = list(parsed)
+
+    cap = max(1, min(int(limit or 10), 30))
+    return {
+        "query": query,
+        "region": oblast_name,
+        "oblast_id": oblast_id,
+        "total_in_region": len(parsed),
+        "matched": len(matched),
+        "items": matched[:cap],
+    }
+
+
+def _kgd_quick_check(bin_val: str) -> dict:
+    out: dict[str, Any] = {"bin": bin_val}
+    try:
+        r = requests.get(f"{KGD_OPEN_API}/knp-taxpayer", params={"taxpayerCode": bin_val}, headers=HEADERS, timeout=15)
+        if r.status_code == 200 and isinstance(r.json(), list) and r.json():
+            rec = r.json()[0]
+            out["taxpayer_found"] = True
+            out["type"] = rec.get("type")
+            out["name"] = _ru_text(rec.get("name"))
+        else:
+            out["taxpayer_found"] = False
+    except Exception as exc:
+        out["taxpayer_error"] = str(exc)[:140]
+    try:
+        rf = requests.get(f"{KGD_OPEN_API}/false-deal", params={"iinBin": bin_val}, headers=HEADERS, timeout=15)
+        if rf.status_code == 200 and isinstance(rf.json(), list):
+            deals = rf.json()
+            out["false_deals_count"] = len(deals)
+            if deals:
+                out["false_deals_sample"] = [
+                    {"act_number": d.get("actNumber"), "date": d.get("preparationDate")}
+                    for d in deals[:3] if isinstance(d, dict)
+                ]
+    except Exception as exc:
+        out["false_deals_error"] = str(exc)[:140]
+    return out
+
+
+def _check_land_egkn(cadastral: str, address: str) -> dict | None:
+    if not cadastral and not address:
+        return None
+    land_dir = str(_SOURCES_ROOT / "land")
+    if land_dir not in sys.path:
+        sys.path.append(land_dir)
+    import egkn_gov4c  # type: ignore  # noqa: PLC0415
+
+    if cadastral:
+        digits = re.sub(r"\D+", "", cadastral)
+        if len(digits) in (11, 12):
+            parcel = egkn_gov4c.get_parcel(digits)
+            return {"mode": "cadastral", "cadastral": digits, "parcel": parcel}
+    if address:
+        found = egkn_gov4c.search(address, limit=3)
+        return {"mode": "address", "query": address, "found": found}
+    return None
+
+
+def _check_rnu_zakup(bin_val: str) -> dict | None:
+    if not bin_val:
+        return None
+    proc_dir = str(_SOURCES_ROOT / "procurement")
+    if proc_dir not in sys.path:
+        sys.path.append(proc_dir)
+    import zakup_gov_kz  # type: ignore  # noqa: PLC0415
+
+    res = zakup_gov_kz.list_unreliable_suppliers(query=bin_val, limit=5)
+    items = res.get("results") or []
+    exact = [x for x in items if _clean_bin(x.get("supplier_biin") or x.get("iin_bin") or x.get("bin")) == bin_val]
+    return {"checked_bin": bin_val, "in_rnu": bool(exact), "matches": exact[:3]}
+
+
+def _check_enbek_hiring(employer_name: str) -> dict | None:
+    if not employer_name:
+        return None
+    eco_dir = str(_SOURCES_ROOT / "economy")
+    if eco_dir not in sys.path:
+        sys.path.append(eco_dir)
+    import enbek  # type: ignore  # noqa: PLC0415
+
+    clean_emp = re.sub(r'(?i)\b(тоо|ао|рк|жк|мжк|ltd|limited|corp\.?)\b|["«»]', " ", employer_name)
+    clean_emp = " ".join(clean_emp.split()).strip()
+    if len(clean_emp) < 3:
+        return None
+    res = enbek.search_vacancies(employer=clean_emp, limit=15)
+    vacs = res.get("vacancies") or []
+    builder_kw = ("инженер", "прораб", "строител", "монолит", "смет", "архитектор", "крановщ", "бетон", "пто", "геодез", "монтаж", "сварщ")
+    sales_kw = ("продаж", "менеджер по продаж", "риелтор", "маркетолог", "smm", "колл-центр", "call")
+    builders = sum(1 for v in vacs if any(k in _norm(v.get("title")) for k in builder_kw))
+    sales = sum(1 for v in vacs if any(k in _norm(v.get("title")) for k in sales_kw))
+    return {
+        "employer_query": clean_emp,
+        "total_ads": res.get("total_ads", 0),
+        "sampled": len(vacs),
+        "construction_roles": builders,
+        "sales_roles": sales,
+    }
+
+
+def _check_krisha_price(city: str, price_per_m2: int) -> dict | None:
+    eco_dir = str(_SOURCES_ROOT / "economy")
+    if eco_dir not in sys.path:
+        sys.path.append(eco_dir)
+    import krisha  # type: ignore  # noqa: PLC0415
+
+    trend = krisha.price_per_m2_trend(city=city)
+    median = None
+    if isinstance(trend, dict):
+        pts = trend.get("points") or trend.get("series") or trend.get("data") or []
+        if isinstance(pts, list) and pts:
+            last = pts[-1]
+            if isinstance(last, dict):
+                median = last.get("price") or last.get("value") or last.get("y")
+        if median is None:
+            median = trend.get("last_price") or trend.get("current_price")
+    if not median or not isinstance(median, (int, float)) or median <= 0:
+        return {"city": city, "offered_price_m2": price_per_m2, "market_median_m2": None}
+    diff_pct = round((price_per_m2 - float(median)) / float(median) * 100.0, 1)
+    return {
+        "city": city,
+        "offered_price_m2": price_per_m2,
+        "market_median_m2": round(float(median)),
+        "diff_vs_median_pct": diff_pct,
+    }
+
+
+def _check_domain_age(domain: str) -> dict | None:
+    dom = str(domain or "").strip().lower()
+    dom = re.sub(r"^https?://", "", dom).split("/")[0]
+    if not dom or "." not in dom:
+        return None
+    w_dir = str(_SOURCES_ROOT / "whois")
+    if w_dir not in sys.path:
+        sys.path.append(w_dir)
+    import nic_kz  # type: ignore  # noqa: PLC0415
+
+    if dom.endswith(".kz"):
+        rdap = nic_kz.rdap_kz(dom)
+        events = {e.get("eventAction"): e.get("eventDate") for e in (rdap.get("events") or []) if isinstance(e, dict)}
+        return {"domain": dom, "registered": events.get("registration"), "last_changed": events.get("last changed")}
+    return {"domain": dom, "note": "RDAP проверен только для доменов .kz"}
+
+
+def audit_developer(query: str = "", bin_number: str = "", address: str = "",
+                    city: str = "Астана", price_per_m2: int | None = None,
+                    domain: str = "") -> dict:
+    """Сквозной OSINT-аудит застройщика и ЖК за 1 вызов (светофор рисков).
+    Объединяет: белый реестр и темпы СМР homeportal.kz, 4 черных списка (ст. 12-1, незаконные ЖК,
+    гарантийные случаи КЖК, акиматы gov.kz), госэкспертизу ПСД qportal.kz, ОВОС ecoportal.kz,
+    открытые проверки КГД (БИН, фиктивные сделки), землю ЕГКН, РНУ госзакупок, вакансии enbek.kz,
+    отклонение цены от медианы Krisha и возраст домена .kz.
+    Помогает оценить как белые ЖК, так и ранние объекты в 'серой зоне' до гарантии КЖК."""
+    q = str(query or "").strip()
+    target_bin = _clean_bin(bin_number) or _clean_bin(q)
+    if not q and not target_bin and not address:
+        raise ValueError("Укажите название ЖК/застройщика (query), БИН (bin_number) или адрес (address)")
+
+    red_flags: list[str] = []
+    yellow_flags: list[str] = []
+    green_signals: list[str] = []
+
+    # 1. 4 черных списка
+    blacklists = check_blacklists(query=q, bin_number=target_bin, region=city)
+    if blacklists["republic_blacklist_art12_1"]:
+        red_flags.append(
+            f"Найдено совпадение в Республиканском реестре недобросовестных застройщиков ст. 12-1 "
+            f"(запрет на привлечение средств дольщиков на 3 года): {len(blacklists['republic_blacklist_art12_1'])}."
+        )
+    if blacklists["homeportal_illegal_objects"]:
+        red_flags.append(
+            f"Найдено совпадение в списке незаконных/проблемных ЖК на homeportal.kz: "
+            f"{len(blacklists['homeportal_illegal_objects'])}."
+        )
+    if blacklists["khc_warranty_cases"]:
+        red_flags.append(
+            f"Зафиксирован 'Гарантийный случай' в КЖК (срыв строительства): {len(blacklists['khc_warranty_cases'])}."
+        )
+    if blacklists["akimat_blacklists_govkz"]:
+        red_flags.append(
+            f"Упомянут в официальном черном списке ЖК акимата на gov.kz: {len(blacklists['akimat_blacklists_govkz'])}."
+        )
+    if blacklists["total_hits"] == 0:
+        green_signals.append("Не найден в 4 открытых стоп-листах (реестр ст. 12-1, незаконные ЖК, гарантийные случаи КЖК, списки акиматов).")
+
+    # 2. Белый реестр homeportal.kz + карточка/ход СМР
+    hp_search = None
+    hp_detail = None
+    cadastral_from_hp = ""
+    developer_name_found = ""
+    try:
+        hp_search = search_projects(query=q or target_bin, region=city, limit=5)
+        if hp_search["total"] == 0 and city:
+            hp_search = search_projects(query=q or target_bin, region="", limit=5)
+        if hp_search["items"]:
+            first = hp_search["items"][0]
+            developer_name_found = first.get("developer_name") or first.get("authorized_name") or ""
+            if not target_bin:
+                target_bin = first.get("authorized_bin") or first.get("developer_bin") or ""
+            green_signals.append(
+                f"Найден в белом реестре homeportal.kz: {first['name']} ({first['authority']}, "
+                f"всего объектов по запросу: {hp_search['total']})."
+            )
+            if first.get("id"):
+                hp_detail = get_project(first["id"], include_reports=True)
+                cadastral_from_hp = (hp_detail.get("location") or {}).get("cadastral_number") or ""
+                prog = hp_detail.get("progress")
+                if prog and prog.get("construction_delay_days") is not None:
+                    try:
+                        delay = int(str(prog["construction_delay_days"]).strip())
+                    except ValueError:
+                        delay = 0
+                    # На homeportal отставание часто отрицательное (-59 дней)
+                    abs_delay = abs(delay) if delay < 0 else (delay if delay > 0 else 0)
+                    if delay < -150:
+                        red_flags.append(
+                            f"Критическое отставание СМР по отчету КЖК ({prog['report_date']}): {delay} дней "
+                            f"(сверх лимита 5 месяцев по поправкам 2026 года)."
+                        )
+                    elif delay < -30:
+                        yellow_flags.append(
+                            f"Есть отставание СМР по отчету КЖК ({prog['report_date']}): {delay} дней "
+                            f"(факт {prog.get('actual_cmr_percent')}% при плане {prog.get('planned_cmr_percent')}%)."
+                        )
+                    elif abs_delay <= 30:
+                        green_signals.append(f"Сроки СМР по отчету КЖК в норме (отклонение {delay} дней).")
+                if hp_detail.get("blocks"):
+                    yellow_flags.append(
+                        f"В карточке указаны конкретные блоки/очереди ({len(hp_detail['blocks'])}): "
+                        "обязательно сверьте, что ваша очередь и блок совпадают с разрешением."
+                    )
+        else:
+            yellow_flags.append(
+                "Объект/застройщик не найден в белом реестре homeportal.kz (нет видимой гарантии КЖК, участия БВУ или разрешения МИО)."
+            )
+    except Exception as exc:
+        hp_search = {"error": str(exc)[:200]}
+
+    # 3. Госэкспертиза ПСД (qportal.kz) - ранний сигнал ДО КЖК
+    qportal_res = None
+    has_approved_expertise = False
+    try:
+        qportal_res = search_expertise(
+            query=q if not target_bin else "",
+            customer=developer_name_found if not q else "",
+            bin_number=target_bin if not q else "",
+            limit=5,
+            include_details=True,
+        )
+        if qportal_res["returned"] == 0 and q and not developer_name_found:
+            qportal_res = search_expertise(customer=q, limit=5, include_details=True)
+        for it in qportal_res.get("items") or []:
+            for c in it.get("conclusions") or []:
+                if "одобрен" in _norm(c.get("status")):
+                    has_approved_expertise = True
+        if has_approved_expertise:
+            green_signals.append(f"Найдено положительное заключение комплексной госэкспертизы на qportal.kz ({qportal_res['returned']} проектов).")
+        elif qportal_res["returned"] > 0:
+            yellow_flags.append(f"На qportal.kz найдены проекты ({qportal_res['returned']}), но без подтвержденного статуса 'Одобрен'.")
+    except Exception as exc:
+        qportal_res = {"error": str(exc)[:200]}
+
+    # 4. Экопортал (ЗОНД / ОВОС)
+    eco_res = None
+    try:
+        eco_res = search_ecoportal(query=q or developer_name_found, region=city, limit=5)
+        if eco_res["matched"] > 0:
+            green_signals.append(f"Найден цифровой след на ecoportal.kz (ЗОНД/ОВОС): {eco_res['matched']} записей.")
+    except Exception as exc:
+        eco_res = {"error": str(exc)[:200]}
+
+    # 5. Открытые проверки КГД по БИН
+    kgd_res = None
+    if target_bin:
+        kgd_res = _kgd_quick_check(target_bin)
+        if kgd_res.get("taxpayer_found"):
+            green_signals.append(f"БИН {target_bin} подтвержден в КГД: {kgd_res.get('name')}.")
+        elif kgd_res.get("taxpayer_found") is False:
+            red_flags.append(f"БИН {target_bin} не найден в открытом справочнике КГД.")
+        if kgd_res.get("false_deals_count", 0) > 0:
+            red_flags.append(f"КГД: найдены сделки без фактического выполнения работ ({kgd_res['false_deals_count']}).")
+
+    # 6. Земля ЕГКН (по адресу или кадастру из homeportal)
+    land_res = None
+    try:
+        land_res = _check_land_egkn(cadastral_from_hp, address)
+        if land_res:
+            land_text = _norm(str(land_res))
+            if any(bad in land_text for bad in ("ижс", "индивидуального жилищного", "дачн", "личного подсобного", "крестьянск")):
+                red_flags.append("ЕГКН: целевое назначение участка указывает на ИЖС/дачу/ЛПХ (высокий риск сноса при строительстве МЖК!).")
+            elif any(ok in land_text for ok in ("многоквартирн", "мжк", "жилого комплекса", "жилой дом")):
+                green_signals.append("ЕГКН: целевое назначение земли соответствует многоквартирному жилью.")
+    except Exception as exc:
+        land_res = {"error": str(exc)[:200]}
+
+    # 7. РНУ госзакупок
+    rnu_res = None
+    if target_bin:
+        try:
+            rnu_res = _check_rnu_zakup(target_bin)
+            if rnu_res and rnu_res.get("in_rnu"):
+                red_flags.append(f"БИН {target_bin} числится в Реестре недобросовестных поставщиков zakup.gov.kz.")
+        except Exception as exc:
+            rnu_res = {"error": str(exc)[:200]}
+
+    # 8. Вакансии enbek.kz (косвенный признак живой стройки vs только продажники)
+    enbek_res = None
+    try:
+        enbek_res = _check_enbek_hiring(developer_name_found or (q if not target_bin else ""))
+        if enbek_res and enbek_res.get("total_ads", 0) > 0:
+            if enbek_res["construction_roles"] > 0:
+                green_signals.append(
+                    f"enbek.kz: активный найм строительного персонала ({enbek_res['construction_roles']} из {enbek_res['sampled']} вакансий)."
+                )
+            elif enbek_res["sales_roles"] > 0 and enbek_res["construction_roles"] == 0:
+                yellow_flags.append(
+                    f"enbek.kz: компания нанимает продажников ({enbek_res['sales_roles']}), строительных вакансий нет."
+                )
+    except Exception as exc:
+        enbek_res = {"error": str(exc)[:200]}
+
+    # 9. Детектор цены против медианы Krisha
+    price_res = None
+    if price_per_m2 and price_per_m2 > 0:
+        try:
+            price_res = _check_krisha_price(city, int(price_per_m2))
+            diff = price_res.get("diff_vs_median_pct") if price_res else None
+            if diff is not None:
+                in_white = bool(hp_search and isinstance(hp_search, dict) and hp_search.get("items"))
+                if diff <= -30.0 and not in_white:
+                    red_flags.append(
+                        f"Цена {price_per_m2:,} тг/м2 ниже медианы {city} на {abs(diff)}% при отсутствии разрешения на homeportal.kz (классический риск долгостроя)."
+                    )
+                elif diff <= -20.0 and not in_white:
+                    yellow_flags.append(
+                        f"Существенный дисконт {abs(diff)}% к медиане {city} без видимой гарантии КЖК: требуется усиленная проверка документов."
+                    )
+        except Exception as exc:
+            price_res = {"error": str(exc)[:200]}
+
+    # 10. Возраст домена .kz
+    domain_res = None
+    if domain:
+        try:
+            domain_res = _check_domain_age(domain)
+        except Exception as exc:
+            domain_res = {"error": str(exc)[:200]}
+
+    # Итоговый светофор
+    in_white = bool(hp_search and isinstance(hp_search, dict) and hp_search.get("items"))
+    has_eco = bool(eco_res and isinstance(eco_res, dict) and eco_res.get("matched", 0) > 0)
+    if red_flags:
+        verdict = "RED_CRITICAL"
+    elif in_white and not any("отставание" in f.lower() for f in yellow_flags):
+        verdict = "GREEN_VERIFIED"
+    elif in_white:
+        verdict = "YELLOW_LEGAL_WITH_DELAY"
+    elif has_approved_expertise or has_eco:
+        verdict = "YELLOW_EARLY_STAGE"
+    else:
+        verdict = "ORANGE_HIGH_RISK"
+        yellow_flags.append(
+            "Объект не найден ни в белом реестре homeportal.kz, ни в госэкспертизе qportal.kz, ни на ecoportal.kz."
+        )
+
+    manual_checks = [
+        "Судебные дела (иски ГАСК о сносе, подрядчиков и дольщиков): https://portal-sot.kz (вход через ЭЦП/eGov Mobile).",
+        "Аресты счетов и исполнительные производства ЧСИ по БИН: https://aisoip.adilet.gov.kz/debtors (защищено Turnstile).",
+        "Лицензия СМР I или II категории у генподрядчика: https://elicense.kz (защищено капчей).",
+        "В офисе продаж запросите: справку об отсутствии залога/обременений на землю (Ф-2), АПЗ, техусловия на тепло/воду/свет, талон уведомления ГАСК о начале СМР.",
+        "Сверьте БИН компании в договоре, номер вашей очереди/блока и убедитесь, что подписывается именно зарегистрированный в Казреестре ДДУ с безналичной оплатой через банк.",
+    ]
+
+    return {
+        "verdict": verdict,
+        "target": {"query": q, "bin": target_bin, "city": city, "address": address},
+        "red_flags": red_flags,
+        "yellow_flags": yellow_flags,
+        "green_signals": green_signals,
+        "manual_checks": manual_checks,
+        "details": {
+            "homeportal": {
+                "total": hp_search.get("total") if isinstance(hp_search, dict) else 0,
+                "top_items": (hp_search.get("items") or [])[:3] if isinstance(hp_search, dict) else [],
+                "top_detail": hp_detail,
+            },
+            "blacklists": blacklists,
+            "qportal_expertise": qportal_res,
+            "ecoportal": eco_res,
+            "kgd": kgd_res,
+            "egkn_land": land_res,
+            "zakup_rnu": rnu_res,
+            "enbek_hiring": enbek_res,
+            "krisha_price": price_res,
+            "domain": domain_res,
+        },
+    }
+
+
+if __name__ == "__main__":
+    import json
+    sample = search_projects("FORTIS", region="Астана", limit=3)
+    print(json.dumps(sample, ensure_ascii=False, indent=2))

@@ -154,3 +154,29 @@ X-Portal-Token: <токен>
 | `get_company(bin_number, lang)` | только через браузер (авторизация) | ссылку на кабинет, шаги проверки и альтернативные открытые инструменты (`eqazyna`, `dfo`, `zakup`, `aifc_aix`) |
 | `list_rcuts(lang, limit)` | GET `stat.gov.kz/api/rcut/<lang>` | ежемесячные срезы СБР (108 срезов, свежий `893` на 01.12.2026) |
 | `get_kato(parent_id, lang)` | GET `stat.gov.kz/api/klazz/213/<parent_id>/<lang>` | справочник КАТО (21 регион при `parent_id=741880`) |
+
+## developers_kz.py: Застройщики и ЖК РК (homeportal.kz, khc.kz, qportal.kz, ecoportal.kz, gov.kz)
+
+Открытые JSON/HTML API без входа и без капчи. Проверено 25.12.2026.
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `search_projects(query, region, authority, limit)` | POST `api.homeportal.kz/api/v1/getobjects` | законные ЖК (КЖК/БВУ/МИО), БИН застройщика и уполномоченной компании (SPV), адрес |
+| `get_project(object_id, include_reports)` | GET `/objects-detail/{id}` и `/public/objects/{id}/reports` | блоки/очереди (`apartmentData`), кадастровый номер ЗУ, технадзор, ход СМР и отставание в днях |
+| `check_blacklists(query, bin_number, region)` | `developer-blacklist` (ст. 12-1), `illegal-objects`, `khc.kz` (`status=3`), акиматы `gov.kz` | совпадения сразу по 4 официальным стоп-листам |
+| `search_expertise(query, customer, bin_number, limit)` | POST `gateway.qportal.kz/api/main/ProjectRegistry/search` и `/projectInfo` | проекты комплексной госэкспертизы (2026+, вкл. частные ЖК), № заключений и ТЭП |
+| `search_ecoportal(query, region, kind, limit)` | GET `ecoportal.kz/Rubric/PublicService/Index` | заявления ЗОНД/скрининга/ОВОС по региону |
+| `audit_developer(query, bin_number, address, city, price_per_m2, domain)` | сквозной аудит по всем открытым слоям | вердикт светофора (`GREEN_VERIFIED` / `YELLOW_LEGAL_WITH_DELAY` / `YELLOW_EARLY_STAGE` / `ORANGE_HIGH_RISK` / `RED_CRITICAL`), флаги и чек-лист ручных проверок |
+
+Контрольные значения (25.12.2026):
+- `get_project(1445)`: ЖК "FORTIS" (пятно 34), `ТОО "BAZIS-A Corp."` / `ТОО "Ак Дидар"`, кадастр `21-335-135-6353`, отставание `-59` дней, 34 ДДУ из 171 кв.
+- `check_blacklists(query="ИНТЕРЬЕР СТРОЙ АКТАУ")`: запись в реестре ст. 12-1 (бан до `2029-12-23`); `check_blacklists(query="Питтсбург", region="Алматы")`: совпадение в списке акимата Алматы.
+- `search_expertise(customer="Nomad Stroy Company")`: `GBIM-P-2026-026030`, заключение `04-1153/26` ("Одобрен комплексной экспертизой").
+
+## kgd.py (дополнение от 25.12.2026): открытые проверки КГД без токена
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `lookup_bin(bin_number)` | GET `kgd.gov.kz/services/isnaportal/open-api/knp-taxpayer` | название юрлица (ru/kk/en), РНН, тип `UL` без токена |
+| `check_false_deals(bin_number)` | GET `/open-api/false-deal` | сделки без фактического выполнения работ |
+| `check_unreliable(bin_number, region, categories)` | GET `/open-api/taxpayer-data/export[/excel]` | проверка в XLSX-реестрах КГД по региону ДГД (`BANKRUPT`, `INACTIVE`, `PSEUDO_ENTERPRISE`, `AGENT_TAX_OVERDUE`, `ABSENT_ADDRESS`) без личных ИИН физлиц |
