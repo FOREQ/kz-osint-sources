@@ -2,7 +2,7 @@
 
 Запуск (stdio):
     python mcp/server.py              запустить сервер (все 143 инструмента)
-    python mcp/server.py --compact    компактный режим (30 инструментов по источникам, для клиентов с лимитом 32)
+    python mcp/server.py --compact    компактный режим (23 инструмента по темам, с запасом под лимит 28/32)
     python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, экономия ~98% токенов)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
@@ -108,11 +108,6 @@ SOURCES: list[Source] = [
            "(market-backend.aixkz.com, aixkz.com). Поиск компании МФЦА по названию или БИН: find_aifc_company, "
            "карточка с лицензиями/ролями/акционерами: get_aifc_company; эмитенты, бумаги, проспекты и новости AIX: "
            "find_aix_issuer, list_aix_securities, get_aix_security, get_aix_announcements."),
-    Source("companies", "stat_juridical", "stat_jur", "https://stat.gov.kz/ru/juridical/by/bin/",
-           "Бизнес-регистр БНС РК (СБР и КАТО)", ("get_company", "list_rcuts", "get_kato"),
-           "Поиск юрлица по БИН (get_company) перенесен БНС в кабинет пользователя с авторизацией; "
-           "для открытых данных по БИН используйте eqazyna, dfo, zakup или aifc_aix. "
-           "Открытые справочники list_rcuts (даты срезов СБР) и get_kato (КАТО) работают без входа."),
     # Земля
     Source("land", "egkn_gov4c", "egkn", "https://map.gov4c.kz/egkn", "Публичная кадастровая карта ЕГКН",
            ("search", "get_parcel", "parcels_at", "parcels_at_xy", "find_district", "list_districts", "wms_map_url"),
@@ -182,6 +177,11 @@ SOURCES: list[Source] = [
            "Реальная цена: индекс цены делите на индекс потребительских цен того же региона и той же базы "
            "(жилье name_id=19521, лист 1; ИПЦ name_id=19117, лист 2 по регионам, есть база декабрь 2020). "
            "Для города берите инфляцию города, а не страны."),
+    Source("companies", "stat_juridical", "stat_jur", "https://stat.gov.kz/ru/juridical/by/bin/",
+           "Бизнес-регистр БНС РК (СБР и КАТО)", ("get_company", "list_rcuts", "get_kato"),
+           "Поиск юрлица по БИН (get_company) перенесен БНС в кабинет пользователя с авторизацией; "
+           "для открытых данных по БИН используйте eqazyna, dfo, zakup или aifc_aix. "
+           "Открытые справочники list_rcuts (даты срезов СБР) и get_kato (КАТО) работают без входа."),
     Source("stats", "qamqor", "qamqor", "https://qamqor.gov.kz/crimestat/ru/indicators", "Правовая статистика",
            ("organ_name", "find_organ", "get_meta", "get_month", "get_value", "compare_years")),
     # Экономика и жилье
@@ -507,15 +507,26 @@ def _format_sig(wrapper: typing.Callable) -> str:
     return "(" + ", ".join(parts) + ")"
 
 
+_COMPACT_GROUP_MAP: dict[str, str] = {
+    "zanidx": "zan",
+    "stat_jur": "stat",
+    "aisgzk": "egkn",
+    "new_taldau": "taldau",
+    "kgd": "data_egov",
+    "elicense": "data_egov",
+    "ps": "nic",
+    "hoster": "nic",
+    "whoiskz": "nic",
+}
+
+
 def _compact_group(prefix: str) -> str:
-    if prefix == "zanidx":
-        return "zan"
-    if prefix == "stat_jur":
-        return "stat"
-    return prefix
+    return _COMPACT_GROUP_MAP.get(prefix, prefix)
 
 
 def _short_action_name(tool_name: str, src_prefix: str, group: str) -> str:
+    if src_prefix != group and src_prefix in ("new_taldau", "aisgzk", "ps", "hoster", "whoiskz"):
+        return tool_name
     if tool_name.startswith(src_prefix + "_"):
         return tool_name[len(src_prefix) + 1:]
     if tool_name.startswith(group + "_"):
@@ -524,8 +535,9 @@ def _short_action_name(tool_name: str, src_prefix: str, group: str) -> str:
 
 
 def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    """Группирует все 143 функции в 30 инструментов (по одному на источник).
-    Укладывается в лимит 32 MCP-инструментов у ChatGPT Desktop / Codex."""
+    """Группирует все 143 функции в 23 инструмента по темам и источникам.
+    Укладывается с запасом в общий лимит 32 MCP-инструментов ChatGPT Desktop / Codex
+    (с учетом 4 встроенных инструментов node_repl остается <= 28 слотов)."""
     all_tools = load_tools()
     groups: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
     for tool_name, wrapper, description, src in all_tools:
@@ -709,8 +721,8 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
         (
             "kz_catalog",
             kz_catalog,
-            "Список всех 30 казахстанских источников и 143 инструментов kz-osint. "
-            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|... "
+            "Список всех 23 тематических групп (31 источник, 143 инструмента) kz-osint. "
+            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
             "показывает точные сигнатуры и параметры для kz_call.",
             dummy_src,
         ),

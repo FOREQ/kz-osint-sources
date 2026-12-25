@@ -195,7 +195,7 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 30 инструментов) и установит навык `kz-factcheck` в `~/.codex/skills/`.
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 23 компактных инструмента) и установит навык `kz-factcheck` в `~/.codex/skills/`.
 
 ### Установка из клона репозитория
 
@@ -266,7 +266,7 @@ python mcp/selfcheck.py kase nbk # только выбранные источн�
 
 На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
 
-Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 143 функции в 30 инструментов по источникам, чтобы уложиться в лимит 32 инструментов ChatGPT Desktop / Codex):
+Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 143 функции в 23 инструмента, чтобы с запасом уложиться в общий лимит 32 инструментов ChatGPT Desktop / Codex вместе с `node_repl`):
 
 ```toml
 [mcp_servers.kz-osint]
@@ -287,7 +287,7 @@ KGD_PORTAL_TOKEN = ""
 | Режим запуска | Инструментов | Размер схемы | Примерно токенов | Когда использовать |
 |---|---:|---:|---:|---|
 | `python mcp/server.py` | 143 | ~100 КБ | ~33 000 | Клиенты с Tool Search / кэшированием (Grok, Claude Code, Antigravity) |
-| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 30 | ~35 КБ | ~11 500 (-65%) | ChatGPT Desktop / Codex (обходит лимит 32 инструментов, по умолчанию в `mcp.json`) |
+| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 23 | ~34 КБ | ~11 000 (-67%) | ChatGPT Desktop / Codex (укладывается в лимит 28/32 с учетом `node_repl`, по умолчанию в `mcp.json`) |
 | `python mcp/server.py --minimal` (`KZ_OSINT_MINIMAL=1`) | 2 | ~920 Б | ~310 (-99%) | Максимальная экономия контекста (`kz_catalog` + `kz_call` с доступом ко всем 143 функциям) |
 
 ### Подключение как плагин и маркетплейс

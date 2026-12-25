@@ -12,7 +12,7 @@ description: >-
 
 Всегда используй подключенные MCP-инструменты `kz-osint` в первую очередь, вместо общего веб-поиска.
 
-Если сервер запущен в компактном режиме (`--compact`, по умолчанию в плагине ChatGPT Desktop / Codex из-за лимита в 32 инструмента), доступны все 30 источников как отдельные инструменты `zan`, `adilet`, `govkz`, `kase`, `dfo`, `eqazyna`, `aifc_aix`, `zakup`, `egkn`, `nbk`, `stat`, `taldau`, `new_taldau`, `ai_taldau`, `qamqor`, `enpf`, `krisha`, `enbek`, `nic`, `ps`, `whoiskz` и др. Вызывай их через `action` и словарь `params`, например:
+Если сервер запущен в компактном режиме (`--compact`, по умолчанию в плагине ChatGPT Desktop / Codex из-за общего лимита 32 инструментов с учетом `node_repl`), все 143 функции сгруппированы в **23 инструмента** (`zan`, `adilet`, `legalacts`, `govkz`, `kase`, `dfo`, `data_egov` с `kgd`/`elicense`, `eqazyna`, `aifc_aix`, `zakup`, `egkn` с `aisgzk`, `budget`, `dialog`, `invest`, `taldau` с `new_taldau`, `ai_taldau`, `stat` с `stat_jur`, `qamqor`, `nbk`, `enpf`, `krisha`, `enbek`, `nic` с `ps`/`hoster`/`whoiskz`). Вызывай их через `action` и словарь `params`, например:
 - `zan(action="find_npa", params={"query": "прикреплен"})` и `zan(action="get_npa_full_text", params={"zan_id": 148575})`
 - `kase(action="find_issuer", params={"query": "Казахтелеком"})`
 - `zakup(action="search_contracts", params={"organization": "941240000193", "role": "customer"})`
