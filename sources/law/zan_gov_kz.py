@@ -136,6 +136,9 @@ def search_npa(query: str = "", date_from: str | None = None, date_to: str | Non
        "endStateAgencyApprovalDate": "2026-12-31", "status": ["new"],
        "page": 1, "limit": 20, "language": "rus"}
     fullText=false ищет только в заголовках (так по умолчанию на сайте).
+    Важно: API объединяет несколько слов через ИЛИ (OR), поэтому длинные запросы с full_text=true
+    дают сотни тысяч результатов; используйте короткие точные фразы (2-4 слова). Индивидуальные
+    кадровые приказы (оклады конкретного РГП и т.п.) не являются НПА и в банке zan.gov.kz не публикуются.
     date_from/date_to: дата принятия, ГГГГ-ММ-ДД.
     status: коды ["new", "old", "upd", "susp"] или русские слова ("действующий").
     Ответ: {"page", "pageCount", "documentsFound", "list": [ {id, status,

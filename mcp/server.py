@@ -109,10 +109,13 @@ SOURCES: list[Source] = [
            "Поиск участка на сайте может отвечать 404, тогда используйте egkn_get_parcel."),
     # Закупки
     Source("procurement", "zakup_gov_kz", "zakup", "https://zakup.gov.kz", "Единая платформа закупок",
-           ("search_lots", "get_lot", "search_announcements", "get_announcement", "search_plan_items",
+           ("search_lots", "get_lot", "search_announcements", "get_announcement",
+            "get_announcement_files", "read_document", "search_plan_items",
             "search_organizations", "list_unreliable_suppliers", "list_contracts",
             "search_contracts", "get_contract", "dict_values"),
-           "Для договоров организации используйте zakup_search_contracts (по БИН или названию) и zakup_get_contract (карточка и ссылки на PDF)."),
+           "Для договоров организации используйте zakup_search_contracts (по БИН или названию) и "
+           "zakup_get_contract (карточка и PDF); для техспецификаций и файлов объявлений ЭГЗ без браузера - "
+           "zakup_get_announcement_files и zakup_read_document."),
     # Право
     Source("law", "zan_gov_kz", "zan", "https://zan.gov.kz", "Эталонный контрольный банк НПА",
            ("search_npa", "get_npa", "get_npa_full_text")),
@@ -427,6 +430,7 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "organization": ("query", "q", "bin", "iin_bin", "org", "company"),
     "bin_or_name_or_id": ("bin_or_name", "object_id", "query", "q", "bin", "organization"),
     "bin_or_name": ("query", "q", "bin", "organization"),
+    "announcement_id": ("announcement_number", "number"),
     "lat": ("latitude",),
     "lon": ("longitude", "lng"),
     "text": ("query", "q", "address"),
