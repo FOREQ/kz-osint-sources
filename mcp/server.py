@@ -1,8 +1,8 @@
 """MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
 
 Запуск (stdio):
-    python mcp/server.py              запустить сервер (все 114 инструментов)
-    python mcp/server.py --compact    компактный режим (26 инструментов по источникам, для клиентов с лимитом 32)
+    python mcp/server.py              запустить сервер (все 143 инструмента)
+    python mcp/server.py --compact    компактный режим (30 инструментов по источникам, для клиентов с лимитом 32)
     python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, экономия ~98% токенов)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
@@ -96,6 +96,23 @@ SOURCES: list[Source] = [
     Source("companies", "elicense", "elicense", "https://elicense.kz/LicensingContent/SimpleSearchLicense",
            "Электронное лицензирование", ("find_licenses",),
            "Только через браузер: форма закрыта капчей. Инструмент возвращает адрес и шаги."),
+    Source("companies", "eqazyna", "eqazyna", "https://esepte.e-qazyna.kz", "e-Qazyna, Реестр госимущества и торги",
+           ("find_state_org", "get_state_org", "get_org_dossier", "search_auctions", "get_auction"),
+           "Реестр госорганизаций и компаний с госучастием (esepte.e-qazyna.kz: РГП, КГП, ГУ, АО и ТОО с госучастием, "
+           "доля государства, структура госпакета, ОГУ, подчиненные юрлица, финансы и досье) и электронная торговая "
+           "площадка (sauda.e-qazyna.kz: аренда, приватизация, земля, недра, поиск по БИН продавца или балансодержателя)."),
+    Source("companies", "aifc_aix", "aifc_aix", "https://publicreg.myafsa.com", "МФЦА (AIFC) и биржа AIX",
+           ("find_aifc_company", "get_aifc_company", "list_aix_securities",
+            "find_aix_issuer", "get_aix_security", "get_aix_announcements"),
+           "Публичный реестр компаний и лицензий AFSA/МФЦА (publicreg.myafsa.com) и биржа AIX "
+           "(market-backend.aixkz.com, aixkz.com). Поиск компании МФЦА по названию или БИН: find_aifc_company, "
+           "карточка с лицензиями/ролями/акционерами: get_aifc_company; эмитенты, бумаги, проспекты и новости AIX: "
+           "find_aix_issuer, list_aix_securities, get_aix_security, get_aix_announcements."),
+    Source("companies", "stat_juridical", "stat_jur", "https://stat.gov.kz/ru/juridical/by/bin/",
+           "Бизнес-регистр БНС РК (СБР и КАТО)", ("get_company", "list_rcuts", "get_kato"),
+           "Поиск юрлица по БИН (get_company) перенесен БНС в кабинет пользователя с авторизацией; "
+           "для открытых данных по БИН используйте eqazyna, dfo, zakup или aifc_aix. "
+           "Открытые справочники list_rcuts (даты срезов СБР) и get_kato (КАТО) работают без входа."),
     # Земля
     Source("land", "egkn_gov4c", "egkn", "https://map.gov4c.kz/egkn", "Публичная кадастровая карта ЕГКН",
            ("search", "get_parcel", "parcels_at", "parcels_at_xy", "find_district", "list_districts", "wms_map_url"),
@@ -130,6 +147,13 @@ SOURCES: list[Source] = [
            "find_zan_id переходит от номера adilet к карточке zan.gov.kz через офлайн-индекс."),
     Source("law", "legalacts", "legalacts", "https://legalacts.egov.kz", "Открытые НПА",
            ("search_drafts", "get_draft")),
+    Source("law", "gov_kz", "govkz", "https://www.gov.kz", "Единый портал госорганов gov.kz",
+           ("list_ministries", "search_documents", "get_document",
+            "search_news", "get_news_item", "get_structure"),
+           "Сначала найдите slug госоргана через govkz_list_ministries (например minfin, dsm, maidd, astana). "
+           "Для поиска ведомственных приказов и отчетов вызывайте govkz_search_documents и govkz_get_document "
+           "(прямые ссылки на PDF/DOCX); для новостей и пресс-релизов - govkz_search_news и govkz_get_news_item; "
+           "для БИН, руководства, комитетов и подведомственных организаций - govkz_get_structure."),
     # Бюджет и обращения
     Source("budget", "budget_egov", "budget", "https://budget.egov.kz", "Открытые бюджеты",
            ("search_budget", "get_budget_program")),
@@ -171,6 +195,11 @@ SOURCES: list[Source] = [
             "parse_search_html", "search_listings"),
            "Поиск объявлений закрыт проверкой браузера: откройте адрес из krisha_search_url в браузере, "
            "сохраните HTML страницы и передайте его в krisha_parse_search_html."),
+    Source("economy", "enbek", "enbek", "https://enbek.kz/ru/search/vacancy", "Электронная биржа труда enbek.kz",
+           ("search_vacancies", "salary_summary", "get_vacancy"),
+           "Только открытые вакансии работодателей и рыночные вилки зарплат (резюме и личные контакты "
+           "не собираются). Фильтр employer принимает название компании или код pou (поиск по 12-значному "
+           "БИН на сайте не индексируется). Для сводки зарплат по профессии и региону вызывайте enbek_salary_summary."),
     # Домены
     Source("whois", "nic_kz", "nic", "https://nic.kz/ru/whois", "KazNIC, реестр .kz",
            ("whois_kz", "rdap_kz", "whois_port43", "new_domains")),
@@ -224,7 +253,7 @@ EMPTY_RESULT = (
     "Если браузера нет и проверить нельзя, прямо скажи пользователю, что данных нет."
 )
 
-BROWSER_ONLY_TOOLS = {"elicense_find_licenses", "krisha_search_url", "hoster_whois"}
+BROWSER_ONLY_TOOLS = {"elicense_find_licenses", "krisha_search_url", "hoster_whois", "stat_jur_get_company"}
 
 
 def _rel(path: Path) -> str:
@@ -430,6 +459,14 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "organization": ("query", "q", "bin", "iin_bin", "org", "company"),
     "bin_or_name_or_id": ("bin_or_name", "object_id", "query", "q", "bin", "organization"),
     "bin_or_name": ("query", "q", "bin", "organization"),
+    "bin_number": ("bin", "iin_bin", "query", "q"),
+    "company_id_or_bin": ("bin", "company_id", "query", "q", "id"),
+    "sec_code": ("ticker", "symbol", "code", "query"),
+    "agency": ("ministry", "org", "slug", "project"),
+    "doc_id": ("id", "url"),
+    "news_id_or_slug": ("id", "news_id", "slug", "url"),
+    "vacancy_id": ("id", "url"),
+    "auction_id": ("id", "auction_number", "number"),
     "announcement_id": ("announcement_number", "number"),
     "lat": ("latitude",),
     "lon": ("longitude", "lng"),
@@ -470,19 +507,30 @@ def _format_sig(wrapper: typing.Callable) -> str:
     return "(" + ", ".join(parts) + ")"
 
 
+def _compact_group(prefix: str) -> str:
+    if prefix == "zanidx":
+        return "zan"
+    if prefix == "stat_jur":
+        return "stat"
+    return prefix
+
+
+def _short_action_name(tool_name: str, src_prefix: str, group: str) -> str:
+    if tool_name.startswith(src_prefix + "_"):
+        return tool_name[len(src_prefix) + 1:]
+    if tool_name.startswith(group + "_"):
+        return tool_name[len(group) + 1:]
+    return tool_name
+
+
 def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    """Группирует все 113 функций в 26 инструментов (по одному на источник).
+    """Группирует все 143 функции в 30 инструментов (по одному на источник).
     Укладывается в лимит 32 MCP-инструментов у ChatGPT Desktop / Codex."""
     all_tools = load_tools()
     groups: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
     for tool_name, wrapper, description, src in all_tools:
-        group = "zan" if src.prefix == "zanidx" else src.prefix
-        # Извлекаем короткое имя действия (без префикса)
-        prefix_dash = f"{group}_"
-        short_action = tool_name[len(prefix_dash):] if tool_name.startswith(prefix_dash) else tool_name
-        # Например enpf_withdrawals -> withdrawals, adilet_url -> url
-        if short_action == tool_name and "_" in tool_name and tool_name.startswith(src.prefix + "_"):
-            short_action = tool_name[len(src.prefix) + 1:]
+        group = _compact_group(src.prefix)
+        short_action = _short_action_name(tool_name, src.prefix, group)
         groups.setdefault(group, []).append((short_action, tool_name, wrapper, description, src))
 
     compact_tools: list[tuple[str, typing.Callable, str, Source]] = []
@@ -578,18 +626,15 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     """Сверхлегкий режим из 2 инструментов (kz_catalog + kz_call) для экономии контекста (~350 токенов).
-    Дает полный доступ ко всем 26 источникам и 114 функциям по требованию."""
+    Дает полный доступ ко всем 30 источникам и 143 функциям по требованию."""
     all_tools = load_tools()
     by_full: dict[str, tuple[typing.Callable, str, Source]] = {}
     by_alias: dict[str, str] = {}
     by_group: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
 
     for full_name, wrapper, description, src in all_tools:
-        group = "zan" if src.prefix == "zanidx" else src.prefix
-        prefix_dash = f"{group}_"
-        short_action = full_name[len(prefix_dash):] if full_name.startswith(prefix_dash) else full_name
-        if short_action == full_name and full_name.startswith(src.prefix + "_"):
-            short_action = full_name[len(src.prefix) + 1:]
+        group = _compact_group(src.prefix)
+        short_action = _short_action_name(full_name, src.prefix, group)
         by_full[full_name] = (wrapper, description, src)
         by_alias[full_name.lower()] = full_name
         by_alias[f"{group}.{short_action}".lower()] = full_name
@@ -664,8 +709,8 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
         (
             "kz_catalog",
             kz_catalog,
-            "Список всех 26 казахстанских источников и 114 инструментов kz-osint. "
-            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'nbk'|... "
+            "Список всех 30 казахстанских источников и 143 инструментов kz-osint. "
+            "Без аргументов выводит все источники; с source='zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|... "
             "показывает точные сигнатуры и параметры для kz_call.",
             dummy_src,
         ),
@@ -691,9 +736,16 @@ INSTRUCTIONS = (
     "Если zan_find_npa нашел действующий акт и save_to вернул сохраненный файл с размером, сразу отвечай "
     "пользователю и не трать время на повторные проверки через adilet, index_info и чтение файла через shell. "
     "Резерв: adilet(search_docs/get_doc/find_zan_id).\n"
-    "- Компании РК (биржа, акционеры, отчетность): kase(find_issuer), dfo(find_company), data_egov.\n"
-    "- Госзакупки, тендеры, контракты, договоры: zakup(search_contracts с organization='<БИН или название>', "
-    "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(search_lots/search_announcements).\n"
+    "- Компании РК (биржи, акционеры, отчетность, госучастие, МФЦА): kase(find_issuer), "
+    "dfo(get_financials/get_audit_reports/get_report_files/download_file), "
+    "eqazyna(find_state_org/get_state_org/get_org_dossier/search_auctions для РГП/КГП/АО с госучастием и торгов), "
+    "aifc_aix(find_aifc_company/get_aifc_company/find_aix_issuer/get_aix_security для МФЦА и AIX), data_egov.\n"
+    "- Госорганы, ведомственные приказы и пресс-релизы: govkz(list_ministries, search_documents, get_document, "
+    "search_news, get_structure).\n"
+    "- Госзакупки, тендеры, контракты, договоры, техспецификации: zakup(search_contracts с organization='<БИН или название>', "
+    "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(get_announcement_files/read_document), "
+    "zakup(search_lots/search_announcements).\n"
+    "- Рынок труда и зарплатные вилки по профессиям/компаниям: enbek(search_vacancies, salary_summary, get_vacancy).\n"
     "- Недвижимость, адрес, участок, кадастровый номер, координаты: egkn(search по адресу, включая бытовые "
     "'Астана Достык 11'), egkn(get_parcel), egkn(parcels_at с lat/lon).\n"
     "- Статистика РК (население, инфляция, безработица, доходы, ВРП по регионам): сначала stat(region_summary) "

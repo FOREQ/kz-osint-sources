@@ -27,6 +27,9 @@
 | КГД, поиск налогоплательщика | [kgd.gov.kz](https://kgd.gov.kz/ru/pages/info-services/find-taxpayer) | Без входа, есть капча | Есть ли компания, дата регистрации, статус |
 | Депозитарий финансовой отчетности | [opi.dfo.kz](https://opi.dfo.kz/ru/opi) | Без входа, поиск в разделе «Объекты» | Годовая отчетность АО и организаций публичного интереса |
 | KASE, эмитенты | [kase.kz](https://kase.kz/ru/listing/issuers) | Без входа | Отчетность и аффилированные лица листинговых компаний |
+| e-Qazyna, Реестр госимущества и торги | [esepte.e-qazyna.kz](https://esepte.e-qazyna.kz), [sauda.e-qazyna.kz](https://sauda.e-qazyna.kz) | Без входа | РГП, КГП, АО/ТОО с госучастием, досье и открытые торги (аренда, приватизация, земля, недра) |
+| МФЦА (AIFC) и биржа AIX | [publicreg.myafsa.com](https://publicreg.myafsa.com), [aix.kz](https://www.aixkz.com) | Без входа | Компании и лицензии AFSA/МФЦА, эмитенты, бумаги, проспекты и купоны AIX |
+| Бизнес-регистр БНС РК (СБР и КАТО) | [stat.gov.kz](https://stat.gov.kz/ru/juridical/by/bin/) | Справочники СБР/КАТО без входа; поиск по БИН в кабинете | Справочник КАТО, срезы СБР, ссылка на кабинет для БИН |
 | Adata, проверка контрагента | [pk.adata.kz](https://pk.adata.kz) | Поиск открыт, полные данные после входа | Учредители, закупки, суды компании |
 | Учет.ПК | [pk.uchet.kz](https://pk.uchet.kz) | Регистрация, платный тариф | Учредители, закупки, суды компании |
 | Kompra | [kompra.kz](https://kompra.kz) | Регистрация, платный | Учредители, связи, закупки компании |
@@ -51,6 +54,7 @@
 |---|---|---|---|
 | Әділет, НПА | [adilet.zan.kz](https://adilet.zan.kz/rus) | Без входа | Действующие законы и постановления |
 | Открытые НПА | [legalacts.egov.kz](https://legalacts.egov.kz) | Читать без входа | Проекты актов на обсуждении |
+| Единый портал госорганов | [gov.kz](https://www.gov.kz) | Без входа | Ведомственные приказы, документы, новости, структура и подведомственные организации |
 | Правовая статистика | [qamqor.gov.kz](https://qamqor.gov.kz/crimestat/indicators) | Без входа | Статистика преступности и правонарушений |
 | Верховный суд, статистика | [sud.gov.kz](https://sud.gov.kz/rus/kategoriya/statistika) | Без входа | Сведения по гражданским делам |
 
@@ -71,6 +75,7 @@
 | Национальный Банк | [nationalbank.kz](https://nationalbank.kz) | Без входа | Базовая ставка, официальные курсы, кредиты и ипотека |
 | ЕНПФ, показатели | [enpf.kz](https://www.enpf.kz/ru/indicators) | Без входа | Изъятия пенсионных накоплений на жилье и лечение по регионам |
 | Krisha.kz | [krisha.kz](https://krisha.kz/analytics/) | Аналитика без входа, поиск через браузер | Средняя цена 1 кв. м, объявления о продаже и аренде |
+| Электронная биржа труда | [enbek.kz](https://enbek.kz/ru/search/vacancy) | Без входа | Открытые вакансии работодателей и рыночные вилки зарплат (без резюме и контактов) |
 
 ## Домены
 
@@ -91,7 +96,7 @@
 
 ## MCP-сервер
 
-В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 114 инструментов по 26 сайтам.
+В репозитории есть MCP-сервер: функции поиска по источникам выше, которые ИИ-агент может вызывать без браузера. Каждая функция повторяет запрос, который делает сама страница сайта. Всего 143 инструмента по 30 источникам.
 
 ```
 kz-osint-sources/
@@ -120,17 +125,21 @@ kz-osint-sources/
 | Модуль | Источник | Число | Инструменты |
 |---|---|---|---|
 | `companies/kase.py` | KASE, эмитенты | 9 | `kase_list_issuers`, `kase_find_issuer`, `kase_get_issuer`, `kase_get_shareholders`, `kase_get_fin_data`, `kase_get_profiles`, `kase_get_documents`, `kase_get_securities`, `kase_get_news` |
-| `companies/dfo_opi.py` | Депозитарий финансовой отчетности | 6 | `dfo_find_company`, `dfo_get_report_types`, `dfo_get_reports`, `dfo_get_report_sections`, `dfo_get_profile_page`, `dfo_company_reports` |
+| `companies/dfo_opi.py` | Депозитарий финансовой отчетности | 10 | `dfo_get_financials`, `dfo_get_audit_reports`, `dfo_get_report_files`, `dfo_download_file`, `dfo_find_company`, `dfo_get_report_types`, `dfo_get_reports`, `dfo_get_report_sections`, `dfo_get_profile_page`, `dfo_company_reports` |
 | `companies/data_egov.py` | Портал открытых данных | 4 | `data_egov_find_datasets`, `data_egov_get_mapping`, `data_egov_query_dataset`, `data_egov_find_company` |
 | `companies/kgd.py` | КГД, поиск налогоплательщика | 1 | `kgd_find_taxpayer` |
 | `companies/elicense.py` | Электронное лицензирование | 1 | `elicense_find_licenses` |
+| `companies/eqazyna.py` | e-Qazyna, Реестр госимущества и торги | 5 | `eqazyna_find_state_org`, `eqazyna_get_state_org`, `eqazyna_get_org_dossier`, `eqazyna_search_auctions`, `eqazyna_get_auction` |
+| `companies/aifc_aix.py` | МФЦА (AIFC) и биржа AIX | 6 | `aifc_aix_find_aifc_company`, `aifc_aix_get_aifc_company`, `aifc_aix_list_aix_securities`, `aifc_aix_find_aix_issuer`, `aifc_aix_get_aix_security`, `aifc_aix_get_aix_announcements` |
+| `companies/stat_juridical.py` | Бизнес-регистр БНС РК (СБР и КАТО) | 3 | `stat_jur_get_company`, `stat_jur_list_rcuts`, `stat_jur_get_kato` |
 | `land/egkn_gov4c.py` | Публичная кадастровая карта ЕГКН | 7 | `egkn_search`, `egkn_get_parcel`, `egkn_parcels_at`, `egkn_parcels_at_xy`, `egkn_find_district`, `egkn_list_districts`, `egkn_wms_map_url` |
 | `land/aisgzk.py` | Кадастровая карта АИС ГЗК | 3 | `aisgzk_service_layers`, `aisgzk_layer_for_district`, `aisgzk_get_parcel` |
-| `procurement/zakup_gov_kz.py` | Единая платформа закупок | 11 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_search_contracts`, `zakup_get_contract`, `zakup_dict_values` |
+| `procurement/zakup_gov_kz.py` | Единая платформа закупок | 13 | `zakup_search_lots`, `zakup_get_lot`, `zakup_search_announcements`, `zakup_get_announcement`, `zakup_get_announcement_files`, `zakup_read_document`, `zakup_search_plan_items`, `zakup_search_organizations`, `zakup_list_unreliable_suppliers`, `zakup_list_contracts`, `zakup_search_contracts`, `zakup_get_contract`, `zakup_dict_values` |
 | `law/zan_gov_kz.py` | Эталонный контрольный банк НПА | 3 | `zan_search_npa`, `zan_get_npa`, `zan_get_npa_full_text` |
 | `law/zan_index.py` | Локальный индекс действующих НПА (снимок 21.12.2026) | 2 | `zan_find_npa`, `zan_index_info` |
 | `law/adilet.py` | Әділет | 5 | `adilet_url`, `adilet_parse_number`, `adilet_search_docs`, `adilet_get_doc`, `adilet_find_zan_id` |
 | `law/legalacts.py` | Открытые НПА | 2 | `legalacts_search_drafts`, `legalacts_get_draft` |
+| `law/gov_kz.py` | Единый портал госорганов gov.kz | 6 | `govkz_list_ministries`, `govkz_search_documents`, `govkz_get_document`, `govkz_search_news`, `govkz_get_news_item`, `govkz_get_structure` |
 | `budget/budget_egov.py` | Открытые бюджеты | 2 | `budget_search`, `budget_get_program` |
 | `budget/dialog_egov.py` | Открытый диалог | 2 | `dialog_search`, `dialog_get_page` |
 | `budget/invest_gov.py` | Kazakh Invest | 4 | `invest_search_site`, `invest_list_press_releases`, `invest_list_projects`, `invest_get_project` |
@@ -142,6 +151,7 @@ kz-osint-sources/
 | `economy/nationalbank.py` | Национальный Банк | 7 | `nbk_key_rates`, `nbk_base_rate_history`, `nbk_current_base_rate`, `nbk_exchange_rates`, `nbk_exchange_rate_history`, `nbk_bank_loans`, `nbk_mortgage_loans` |
 | `economy/enpf.py` | ЕНПФ | 3 | `enpf_withdrawals`, `enpf_housing_withdrawals_by_region`, `enpf_indicator` |
 | `economy/krisha.py` | Krisha.kz | 6 | `krisha_price_per_m2_trend`, `krisha_listing_views`, `krisha_price_analysis`, `krisha_search_url`, `krisha_parse_search_html`, `krisha_search_listings` |
+| `economy/enbek.py` | Электронная биржа труда enbek.kz | 3 | `enbek_search_vacancies`, `enbek_salary_summary`, `enbek_get_vacancy` |
 | `whois/nic_kz.py` | KazNIC, реестр .kz | 4 | `nic_whois`, `nic_rdap`, `nic_whois_port43`, `nic_new_domains` |
 | `whois/ps_kz.py` | PS.kz | 1 | `ps_whois` |
 | `whois/hoster_kz.py` | Hoster.kz | 1 | `hoster_whois` |
@@ -185,7 +195,7 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 26 инструментов) и установит навык `kz-factcheck` в `~/.codex/skills/`.
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 30 инструментов) и установит навык `kz-factcheck` в `~/.codex/skills/`.
 
 ### Установка из клона репозитория
 
@@ -256,7 +266,7 @@ python mcp/selfcheck.py kase nbk # только выбранные источн�
 
 На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
 
-Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 113 функций в 26 инструментов по источникам, чтобы уложиться в лимит 32 инструментов ChatGPT Desktop / Codex):
+Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 143 функции в 30 инструментов по источникам, чтобы уложиться в лимит 32 инструментов ChatGPT Desktop / Codex):
 
 ```toml
 [mcp_servers.kz-osint]
@@ -276,9 +286,9 @@ KGD_PORTAL_TOKEN = ""
 
 | Режим запуска | Инструментов | Размер схемы | Примерно токенов | Когда использовать |
 |---|---:|---:|---:|---|
-| `python mcp/server.py` | 114 | ~80 КБ | ~26 500 | Клиенты с Tool Search / кэшированием (Grok, Claude Code, Antigravity) |
-| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 26 | ~28 КБ | ~9 200 (-65%) | ChatGPT Desktop / Codex (обходит лимит 32 инструментов, по умолчанию в `mcp.json`) |
-| `python mcp/server.py --minimal` (`KZ_OSINT_MINIMAL=1`) | 2 | 875 Б | ~290 (-98.9%) | Максимальная экономия контекста (`kz_catalog` + `kz_call` с доступом ко всем 114 функциям) |
+| `python mcp/server.py` | 143 | ~100 КБ | ~33 000 | Клиенты с Tool Search / кэшированием (Grok, Claude Code, Antigravity) |
+| `python mcp/server.py --compact` (`KZ_OSINT_COMPACT=1`) | 30 | ~35 КБ | ~11 500 (-65%) | ChatGPT Desktop / Codex (обходит лимит 32 инструментов, по умолчанию в `mcp.json`) |
+| `python mcp/server.py --minimal` (`KZ_OSINT_MINIMAL=1`) | 2 | ~920 Б | ~310 (-99%) | Максимальная экономия контекста (`kz_catalog` + `kz_call` с доступом ко всем 143 функциям) |
 
 ### Подключение как плагин и маркетплейс
 

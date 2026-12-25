@@ -108,4 +108,49 @@ X-Portal-Token: <токен>
 | `KGD_PORTAL_TOKEN` | токен X-Portal-Token КГД |
 | `KGD_PORTAL_HOST` | хост API КГД, если отличается от kgd.gov.kz |
 
-Зависимость одна: `requests`.
+Зависимость одна: `requests` (и `beautifulsoup4` для разбора HTML-карточек `eqazyna.py` и `aifc_aix.py`).
+
+## eqazyna.py: e-Qazyna, Реестр госимущества и торги (esepte.e-qazyna.kz, sauda.e-qazyna.kz)
+
+Открытые JSON API и HTML-блоки без входа, ЭЦП и капчи. Проверено 25.12.2026.
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `find_state_org(bin_or_name, ...)` | GET `esepte.e-qazyna.kz/ru/object/list` | список РГП/КГП/ГУ/АО/ТОО с госучастием: `object_id`, `bin`, `name`, `address`, `rka`, `status` |
+| `get_state_org(bin_or_name_or_id)` | GET `/ru/object/card/<id>/sc-profile`, `/group`, `/deps` | ОГУ, доля госучастия, уставный капитал, финансы по годам, подчиненные и учрежденные юрлица, счетчики досье |
+| `get_org_dossier(bin_or_name_or_id, tab)` | GET `/ru/object/card/<id>/dossier-folder?Tab=<tab>` | файлы досье (`AuditReports`, `FoundingDocuments`, `DecisionsOfControls`, `DocumentsOnFhd`, `OtherDocumentation`) |
+| `search_auctions(query, status, object_type, source, ...)` | GET `sauda.e-qazyna.kz/ru/list/sql-search` | открытые торги (аренда, приватизация, земля, недра, доли), фильтры по БИН продавца и балансодержателя |
+| `get_auction(auction_id)` | GET `sauda.e-qazyna.kz/ru/list/<id>` | полная карточка торгов (цены, заявки, продавец, файлы; телефоны и ИИН физлиц маскируются) |
+
+Контрольные значения (25.12.2026):
+- `find_state_org("990340006003")`: ЦПЦП (`object_id="310050017174000000"`, `registry_code="КРГ-001835"`, доля государства `100.0%`).
+- `get_state_org("000740000728")`: АО "НИТ" (`object_id="310049881270000000"`, `AuditReports=26`, дочерняя `QazTech Ltd.`).
+- `search_auctions(seller_bin="000740000728")`: 91 торг.
+
+## aifc_aix.py: МФЦА (publicreg.myafsa.com) и биржа AIX (aixkz.com)
+
+Открытые HTML/JSON эндпоинты без входа и без капчи. Проверено 25.12.2026.
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `find_aifc_company(query, limit, status)` | GET `publicreg.myafsa.com/roc/` (+ fallback POST `/`) | список компаний МФЦА по названию или БИН |
+| `get_aifc_company(company_id_or_bin, include_licences)` | GET `/details/<id>/` и `/licence_details/<no>/` | карточка компании МФЦА: статус, ОКЭД, лицензии AFSA, публичные роли, акционеры |
+| `list_aix_securities(query, instrument, only_active, limit)` | GET `market-backend.aixkz.com/api/table/mw-main-records` | список ценных бумаг на AIX (363 активных на 25.12.2026) |
+| `find_aix_issuer(query, limit)` | группировка по `mw-main-records` | эмитенты AIX со всеми выпусками акций, ГДР и облигаций |
+| `get_aix_security(sec_code)` | GET `/api/profile/<sec>`, `/api/symbol/trading-summary/<sec>`, `/api/coupon-details/<sec>` | параметры выпуска, проспекты эмиссии, купоны и ссылка на портал раскрытий |
+| `get_aix_announcements(query, lang, limit)` | GET `aixkz.com/<lang>/pages/news` или `/search?s=` | новости и сообщения AIX |
+
+Контрольные значения (25.12.2026):
+- `get_aifc_company("230840900131")`: `Solidcore Resources plc` (прежнее имя `POLYMETAL INTERNATIONAL PLC`, ОКЭД `64200`).
+- `get_aifc_company("211140900046")`: `Bybit Limited`, активная лицензия `AFSA-A-LA-2024-0027`.
+- `find_aix_issuer("Kazatomprom")`: 3 выпуска (`KAP`, `KAP.Y`, `KAP.1227`), проспект PDF на S3.
+
+## stat_juridical.py: Бизнес-регистр БНС РК (stat.gov.kz)
+
+Проверено 25.12.2026: БНС официально перенес поиск юрлиц по БИН в кабинет пользователя с авторизацией (старый `/api/juridical/counter/api/` отвечает 404/403).
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `get_company(bin_number, lang)` | только через браузер (авторизация) | ссылку на кабинет, шаги проверки и альтернативные открытые инструменты (`eqazyna`, `dfo`, `zakup`, `aifc_aix`) |
+| `list_rcuts(lang, limit)` | GET `stat.gov.kz/api/rcut/<lang>` | ежемесячные срезы СБР (108 срезов, свежий `893` на 01.12.2026) |
+| `get_kato(parent_id, lang)` | GET `stat.gov.kz/api/klazz/213/<parent_id>/<lang>` | справочник КАТО (21 регион при `parent_id=741880`) |

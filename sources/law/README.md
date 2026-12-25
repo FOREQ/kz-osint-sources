@@ -116,3 +116,21 @@ API нет, разбор HTML. Без входа и без cookie.
 выдача по словам неточная, проверяйте заголовок; язык по умолчанию казахский,
 модуль переключает на русский через `/application/changelang?lang=ru`
 (код языка взят с budget.egov.kz, на этом сайте не проверялся).
+
+## gov_kz.py: Единый портал госорганов (gov.kz)
+
+Открытые REST v1/v2 и GraphQL эндпоинты без входа и без капчи. Проверено 25.12.2026.
+
+| Функция | Запрос | Что вернет |
+|---|---|---|
+| `list_ministries(query, category, include_all, limit, lang)` | POST `/graphql` (`menu_go`) и GET `/api/v1/public/projects` | список министерств (21), акиматов (20), агентств (17) и 4574 подведомственных проектов с их slug |
+| `search_documents(query, agency, limit, page, lang)` | GET `/api/v2/search?content_type=documents` и `/api/v1/public/content-manager/documents` | ведомственные приказы, отчеты и бюджетные документы |
+| `get_document(doc_id, lang, max_chars)` | GET `/api/v1/public/content-manager/documents/<id>` | метаданные документа, текст и прямые ссылки на вложения PDF/DOCX (`/api/v1/public/assets/...`) |
+| `search_news(query, agency, kind, limit, page, lang)` | GET `/api/v2/search` и POST `/graphql` | новости и пресс-релизы госорганов |
+| `get_news_item(news_id_or_slug, kind, lang, max_chars)` | POST `/graphql` (`news` / `press_releases`) | очищенный текст новости или пресс-релиза |
+| `get_structure(agency, include_departments, lang)` | GET `/api/v1/public/content-manager/projectdetails` + POST `/graphql` (`curators`) | БИН госоргана, руководство (ФИО и должность без личных телефонов), комитеты и подведомственные организации |
+
+Контрольные значения (25.12.2026):
+- `list_ministries("минцифры")` -> `maidd`; `list_ministries("минфин")` -> `minfin`; `list_ministries("минздрав")` -> `dsm`.
+- `get_document(1063488)`: Гражданский бюджет МФ РК на 2027-2029 годы, 1 PDF (`HEAD 200`).
+- `get_structure("maidd")`: БИН `161140016747`, 7 руководителей, 5 комитетов, 18 подведомственных организаций.
