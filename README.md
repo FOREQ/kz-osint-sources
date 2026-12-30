@@ -209,7 +209,7 @@ cd kz-osint-sources
 bash install.sh
 ```
 
-Скрипт сам находит Python 3.10+ (включая Homebrew `/opt/homebrew/bin/python3` на Apple Silicon; если Python не найден, автоматически ставит портативный `uv` и Python 3.12), создает `.venv`, ставит `requirements.txt` (вместе с `truststore` для системных сертификатов macOS), проверяет сервер и прописывает абсолютные пути без `~` в найденные клиенты (Claude Desktop, Antigravity, Codex, Grok). Чтобы сразу настроить конкретные клиенты: `bash install.sh --clients claude,codex`.
+Скрипт сам находит Python 3.10+ (включая Homebrew `/opt/homebrew/bin/python3` на Apple Silicon; если Python не найден, автоматически ставит портативный `uv` и Python 3.12), создает `.venv`, ставит `requirements.txt` (вместе с `truststore` для системных сертификатов macOS), проверяет сервер и прописывает абсолютные пути без `~` в найденные клиенты (Claude Desktop, Claude Code, Antigravity, Codex, Grok). Чтобы сразу настроить конкретные клиенты: `bash install.sh --clients claude_code,codex`.
 
 **Windows:**
 

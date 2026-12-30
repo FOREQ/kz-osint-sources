@@ -371,6 +371,21 @@ class ReliabilityCacheAndLazyTests(unittest.TestCase):
         self.assertTrue(info["has_developers"])
         self.assertEqual(info["loaded"], [], f"--minimal не должен грузить тяжелые модули на старте: {info['loaded']}")
 
+    def test_selfcheck_enables_truststore_before_calls(self) -> None:
+        import selfcheck
+
+        called: list[str] = []
+        with (
+            mock.patch.object(server, "_ensure_truststore", side_effect=lambda: called.append("truststore")),
+            mock.patch.object(server, "load_tools", side_effect=lambda: called.append("load_tools")),
+            mock.patch.object(selfcheck, "CHECKS", {}),
+            mock.patch.object(selfcheck, "SKIPPED", {}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc = selfcheck.main([])
+        self.assertEqual(rc, 0)
+        self.assertEqual(called, ["truststore", "load_tools"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

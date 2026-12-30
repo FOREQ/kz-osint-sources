@@ -9,7 +9,7 @@
 2. Симуляция MacBook (Apple Silicon, uname -s == Darwin, uname -m == arm64) в реальном bash:
    - изолированный HOME с пробелами ("Library/Application Support/Claude/...");
    - запуск install.sh --offline --skip-venv --clients all;
-   - проверка сгенерированных JSON (Claude Desktop, Antigravity) и TOML (Codex, Grok):
+   - проверка сгенерированных JSON (Claude Desktop, Claude Code, Antigravity) и TOML (Codex, Grok):
      UTF-8 без BOM, абсолютные POSIX-пути без ~ и без обратных слешей, сохранение
      существующих серверов и настроек, копирование skills/kz-factcheck/SKILL.md;
    - повторный запуск (идемпотентность, без дублей секций в TOML).
@@ -114,6 +114,12 @@ class MacOSSimulationTests(unittest.TestCase):
                 encoding="utf-8", newline="\n",
             )
 
+            claude_code_cfg = fake_home / ".claude.json"
+            claude_code_cfg.write_text(
+                json.dumps({"numStartups": 3, "mcpServers": {"other-mcp": {"type": "stdio", "command": "/usr/bin/x", "args": []}}}, indent=2),
+                encoding="utf-8", newline="\n",
+            )
+
             codex_cfg = fake_home / ".codex" / "config.toml"
             codex_cfg.parent.mkdir(parents=True, exist_ok=True)
             codex_cfg.write_text('model = "gpt-5"\n', encoding="utf-8", newline="\n")
@@ -155,13 +161,30 @@ class MacOSSimulationTests(unittest.TestCase):
             self.assertEqual(kz_entry["args"][-1], "--compact")
             self.assertNotIn("\\", kz_entry["args"][0])
 
-            # 2. Проверяем Antigravity
+            # 2. Проверяем Antigravity и навык SKILL.md
             ag_bytes = ag_cfg.read_bytes()
             self.assertFalse(ag_bytes.startswith(b"\xef\xbb\xbf"))
             ag_data = json.loads(ag_bytes.decode("utf-8"))
             self.assertIn("keep-me", ag_data["mcpServers"])
             self.assertIn("kz-osint", ag_data["mcpServers"])
             self.assertEqual(ag_data["mcpServers"]["kz-osint"]["args"][-1], "--compact")
+            ag_skill = fake_home / ".gemini" / "config" / "skills" / "kz-factcheck" / "SKILL.md"
+            self.assertTrue(ag_skill.exists(), "Навык kz-factcheck должен копироваться для Antigravity")
+
+            # 2b. Проверяем Claude Code (~/.claude.json + ~/.claude/skills)
+            cc_bytes = claude_code_cfg.read_bytes()
+            self.assertFalse(cc_bytes.startswith(b"\xef\xbb\xbf"))
+            cc_data = json.loads(cc_bytes.decode("utf-8"))
+            self.assertEqual(cc_data.get("numStartups"), 3)
+            self.assertIn("other-mcp", cc_data["mcpServers"])
+            cc_entry = cc_data["mcpServers"]["kz-osint"]
+            self.assertEqual(cc_entry.get("type"), "stdio")
+            self.assertNotIn("~", cc_entry["command"])
+            self.assertNotIn("\\", cc_entry["command"])
+            self.assertTrue(cc_entry["args"][0].endswith("/mcp/server.py"))
+            self.assertEqual(cc_entry["args"][-1], "--compact")
+            cc_skill = fake_home / ".claude" / "skills" / "kz-factcheck" / "SKILL.md"
+            self.assertTrue(cc_skill.exists(), "Навык kz-factcheck должен копироваться для Claude Code")
 
             # 3. Проверяем Codex TOML (валидный TOML, без дублей после 2 запусков)
             codex_bytes = codex_cfg.read_bytes()
@@ -215,6 +238,57 @@ class MacOSSimulationTests(unittest.TestCase):
                 codex_data["mcp_servers"]["kz-osint"]["command"],
                 r"C:\kz-osint-sources\.venv\Scripts\python.exe",
             )
+
+            cc_cfg = fake_home / ".claude.json"
+            self.assertTrue(cc_cfg.exists())
+            self.assertFalse(cc_cfg.read_bytes().startswith(b"\xef\xbb\xbf"))
+            cc_data = json.loads(cc_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(cc_data["mcpServers"]["kz-osint"]["type"], "stdio")
+            self.assertEqual(
+                cc_data["mcpServers"]["kz-osint"]["command"],
+                r"C:\kz-osint-sources\.venv\Scripts\python.exe",
+            )
+            self.assertEqual(cc_data["mcpServers"]["kz-osint"]["args"][-1], "--compact")
+            self.assertTrue((fake_home / ".claude" / "skills" / "kz-factcheck" / "SKILL.md").exists())
+            self.assertTrue((fake_home / ".gemini" / "config" / "skills" / "kz-factcheck" / "SKILL.md").exists())
+
+            # Автопоиск на чистом HOME не должен ложно находить claude_code (cfg.parent == home)
+            empty_home = Path(tmp) / "CleanHome"
+            empty_home.mkdir(parents=True, exist_ok=True)
+            sys.path.insert(0, str(ROOT / "scripts"))
+            try:
+                import configure_clients
+                self.assertEqual(configure_clients.detect_installed_clients(empty_home, "Linux"), [])
+                (empty_home / ".claude.json").write_text("{}", encoding="utf-8")
+                self.assertEqual(configure_clients.detect_installed_clients(empty_home, "Linux"), ["claude_code"])
+                (empty_home / ".claude.json").unlink()
+                (empty_home / ".claude").mkdir()
+                self.assertEqual(configure_clients.detect_installed_clients(empty_home, "Linux"), ["claude_code"])
+            finally:
+                if str(ROOT / "scripts") in sys.path:
+                    sys.path.remove(str(ROOT / "scripts"))
+
+            # Проверяем --dry-run (не создает конфиги и скиллы)
+            dry_home = Path(tmp) / "DryHome"
+            dry_home.mkdir(parents=True, exist_ok=True)
+            dry_env = env.copy()
+            dry_env["USERPROFILE"] = str(dry_home)
+            dry_env["HOME"] = str(dry_home)
+            res_dry = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "configure_clients.py"),
+                    "--repo", str(ROOT),
+                    "--python", r"C:\kz-osint-sources\.venv\Scripts\python.exe",
+                    "--clients", "claude_code,antigravity",
+                    "--dry-run",
+                ],
+                env=dry_env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+            self.assertFalse((dry_home / ".claude.json").exists())
+            self.assertFalse((dry_home / ".claude" / "skills" / "kz-factcheck" / "SKILL.md").exists())
+            self.assertFalse((dry_home / ".gemini" / "config" / "skills" / "kz-factcheck" / "SKILL.md").exists())
 
             # Проверяем дедупликацию при наличии плагина маркетплейса ChatGPT Desktop
             codex_cfg.write_text(

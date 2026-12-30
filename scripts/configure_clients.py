@@ -3,8 +3,9 @@
 Безопасно добавляет или обновляет запись kz-osint в конфигах:
 - Claude Desktop (macOS: ~/Library/Application Support/Claude/claude_desktop_config.json,
   Linux: ~/.config/Claude/claude_desktop_config.json, Windows: %APPDATA%/Claude/claude_desktop_config.json)
-- Google Antigravity (~/.gemini/config/mcp_config.json)
-- ChatGPT Desktop / Codex CLI (~/.codex/config.toml)
+- Claude Code CLI (~/.claude.json + ~/.claude/skills/kz-factcheck/SKILL.md)
+- Google Antigravity (~/.gemini/config/mcp_config.json + ~/.gemini/config/skills/kz-factcheck/SKILL.md)
+- ChatGPT Desktop / Codex CLI (~/.codex/config.toml + ~/.codex/skills/kz-factcheck/SKILL.md)
 - Grok CLI (~/.grok/config.toml + ~/.grok/skills/kz-factcheck/SKILL.md)
 
 Всегда пишет UTF-8 без BOM и абсолютные пути (без ~), сохраняя остальные серверы и настройки.
@@ -20,7 +21,7 @@ import shutil
 import sys
 from pathlib import Path
 
-ALL_CLIENTS = ("claude", "antigravity", "codex", "grok")
+ALL_CLIENTS = ("claude", "claude_code", "antigravity", "codex", "grok")
 
 
 def detect_os() -> str:
@@ -64,6 +65,7 @@ def claude_config_path(home: Path, os_name: str) -> Path:
 def client_targets(home: Path, os_name: str) -> dict[str, Path]:
     return {
         "claude": claude_config_path(home, os_name),
+        "claude_code": home / ".claude.json",
         "antigravity": home / ".gemini" / "config" / "mcp_config.json",
         "codex": home / ".codex" / "config.toml",
         "grok": home / ".grok" / "config.toml",
@@ -74,14 +76,24 @@ def detect_installed_clients(home: Path, os_name: str) -> list[str]:
     targets = client_targets(home, os_name)
     found: list[str] = []
     for name, cfg in targets.items():
-        if cfg.exists() or cfg.parent.exists():
+        if name == "claude_code":
+            # ~/.claude.json лежит прямо в home, поэтому проверяем сам файл или ~/.claude/
+            if cfg.exists() or (home / ".claude").exists():
+                found.append(name)
+        elif cfg.exists() or cfg.parent.exists():
             found.append(name)
         elif name == "claude" and os_name == "Darwin" and Path("/Applications/Claude.app").exists():
             found.append(name)
     return found
 
 
-def update_json_config(path: Path, python_cmd: str, server_args: list[str], dry_run: bool) -> str:
+def update_json_config(
+    path: Path,
+    python_cmd: str,
+    server_args: list[str],
+    dry_run: bool,
+    entry_type: str | None = None,
+) -> str:
     data: dict = {}
     if path.exists():
         raw = path.read_text(encoding="utf-8-sig").strip()
@@ -92,10 +104,12 @@ def update_json_config(path: Path, python_cmd: str, server_args: list[str], dry_
     servers = data.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError(f"Поле mcpServers в {path} не является объектом")
-    servers["kz-osint"] = {
-        "command": python_cmd,
-        "args": server_args,
-    }
+    entry: dict = {}
+    if entry_type:
+        entry["type"] = entry_type
+    entry["command"] = python_cmd
+    entry["args"] = server_args
+    servers["kz-osint"] = entry
     rendered = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     if not dry_run:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -217,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default="", help="Путь к корню репозитория")
     parser.add_argument("--python", dest="python_cmd", default="", help="Путь к интерпретатору Python")
     parser.add_argument("--clients", default="auto",
-                        help="auto, all или список через запятую: claude,antigravity,codex,grok")
+                        help="auto, all или список через запятую: claude,claude_code,antigravity,codex,grok")
     parser.add_argument("--mode", choices=("compact", "full", "minimal"), default="compact",
                         help="Режим MCP-сервера для клиентов (по умолчанию compact: 24 инструмента)")
     parser.add_argument("--dry-run", action="store_true", help="Показать изменения без записи файлов")
@@ -243,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not selected:
         print("Установленные MCP-клиенты не найдены автоматически.")
-        print("Можно настроить вручную или запустить с --clients all (claude, antigravity, codex, grok).")
+        print("Можно настроить вручную или запустить с --clients all (claude, claude_code, antigravity, codex, grok).")
         return 0
 
     targets = client_targets(home, os_name)
@@ -251,9 +265,21 @@ def main(argv: list[str] | None = None) -> int:
     server_args = [server_path] if args.mode == "full" else [server_path, f"--{args.mode}"]
     for name in selected:
         cfg = targets[name]
-        if name in ("claude", "antigravity"):
+        if name == "claude":
             out = update_json_config(cfg, python_cmd, server_args, args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")
+        elif name == "claude_code":
+            out = update_json_config(cfg, python_cmd, server_args, args.dry_run, entry_type="stdio")
+            print(f"{prefix}OK {name:12s} -> {out}")
+            sk = install_skill(repo_root, home / ".claude" / "skills", args.dry_run)
+            if sk:
+                print(f"{prefix}OK claude skill -> {sk}")
+        elif name == "antigravity":
+            out = update_json_config(cfg, python_cmd, server_args, args.dry_run)
+            print(f"{prefix}OK {name:12s} -> {out}")
+            sk = install_skill(repo_root, home / ".gemini" / "config" / "skills", args.dry_run)
+            if sk:
+                print(f"{prefix}OK agy skill    -> {sk}")
         elif name == "codex":
             # Всегда подключаем рабочий [mcp_servers.kz-osint] в config.toml с точным путем к .venv
             # и --compact (24 инструмента по источникам = доступ ко всем 152 функциям).

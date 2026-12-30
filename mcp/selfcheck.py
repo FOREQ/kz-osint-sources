@@ -60,6 +60,7 @@ SKIPPED = {"elicense": "только через браузер (капча)",
 def main(only: list[str]) -> int:
     import importlib
 
+    server._ensure_truststore()
     server.load_tools()  # подключает папки sources/* к sys.path
     by_prefix = {s.prefix: s for s in server.SOURCES}
     failed = 0

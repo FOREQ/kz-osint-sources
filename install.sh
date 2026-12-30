@@ -2,7 +2,7 @@
 # Быстрая установка kz-osint-sources на macOS и Linux (без PowerShell).
 # Использование:
 #   ./install.sh                     создать .venv, поставить зависимости, проверить и настроить найденные клиенты
-#   ./install.sh --clients all       настроить все клиенты (claude, antigravity, codex, grok)
+#   ./install.sh --clients all       настроить все клиенты (claude, claude_code, antigravity, codex, grok)
 #   ./install.sh --clients claude,codex
 #   ./install.sh --no-configure      только .venv и зависимости
 #   ./install.sh --offline           без установки из сети и без сетевого selfcheck
@@ -217,5 +217,5 @@ echo ""
 echo "============================================================"
 echo "  [####################] 100%  |  ГОТОВО за ${TOTAL_SEC} сек!"
 echo "  26 источников (114 функций) подключены."
-echo "  Перезапустите Claude Desktop / Antigravity / ChatGPT Desktop / Grok."
+echo "  Перезапустите Claude Desktop / Claude Code / Antigravity / ChatGPT Desktop / Grok."
 echo "============================================================"
