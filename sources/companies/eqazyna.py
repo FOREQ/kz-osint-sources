@@ -27,12 +27,20 @@ e-Qazyna (esepte.e-qazyna.kz и sauda.e-qazyna.kz).
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import re
+import sys
+from pathlib import Path
 from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://esepte.e-qazyna.kz"
 SAUDA_BASE = "https://sauda.e-qazyna.kz"
@@ -135,7 +143,7 @@ def _parse_number(val: str | None) -> float | int | None:
 
 
 def _get_html(url: str, params: dict | None = None) -> str:
-    r = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(url, params=params, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     r.encoding = "utf-8"
     return r.text
@@ -143,7 +151,7 @@ def _get_html(url: str, params: dict | None = None) -> str:
 
 def _get_json(url: str, params: dict | None = None) -> dict | list:
     headers = {**HEADERS, "Accept": "application/json"}
-    r = requests.get(url, params=params, headers=headers, timeout=TIMEOUT)
+    r = _http.get(url, params=params, headers=headers, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     try:
         return r.json()
@@ -312,17 +320,30 @@ def get_state_org(bin_or_name_or_id: str, include_subordinates: bool = True) -> 
     подчиненные и учрежденные юрлица, а также сводку по подсистемам e-Qazyna.
     """
     oid = _resolve_org_id(bin_or_name_or_id)
-    profile = _get_json(f"{BASE}/ru/object/card/{oid}/sc-profile")
-    if not isinstance(profile, dict) or "registry" not in profile:
-        raise LayoutChanged(f"Неожиданный формат sc-profile для объекта {oid}")
 
-    # Дополнительные структурированные блоки карточки (безопасны при частичной недоступности).
-    groups: dict[str, str] = {}
-    for grp in ("registry", "gbdul", "address", "capital", "links", "dossier"):
+    # Параллельно забираем sc-profile и 6 блоков карточки (вместо 7 последовательных запросов).
+    group_names = ("registry", "gbdul", "address", "capital", "links", "dossier")
+    groups: dict[str, str] = {g: "" for g in group_names}
+
+    def _fetch_group(grp: str) -> str:
         try:
-            groups[grp] = _get_html(f"{BASE}/ru/object/card/{oid}/group", params={"Group": grp})
+            return _get_html(f"{BASE}/ru/object/card/{oid}/group", params={"Group": grp})
         except requests.RequestException:
-            groups[grp] = ""
+            return ""
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        f_profile = pool.submit(_get_json, f"{BASE}/ru/object/card/{oid}/sc-profile")
+        f_groups = {grp: pool.submit(_fetch_group, grp) for grp in group_names}
+        try:
+            profile = f_profile.result()
+            if not isinstance(profile, dict) or "registry" not in profile:
+                raise LayoutChanged(f"Неожиданный формат sc-profile для объекта {oid}")
+        except Exception:
+            for fut in f_groups.values():
+                fut.cancel()
+            raise
+        for grp, fut in f_groups.items():
+            groups[grp] = fut.result()
 
     reg_kv = _parse_kv_dl(groups["registry"])
     gbd_kv = _parse_kv_dl(groups["gbdul"])
@@ -348,25 +369,24 @@ def get_state_org(bin_or_name_or_id: str, include_subordinates: bool = True) -> 
 
     subordinates: list[dict] = []
     founded: list[dict] = []
-    if include_subordinates:
-        if sub_count > 0:
+    if include_subordinates and (sub_count > 0 or fnd_count > 0):
+        def _fetch_deps(kind: str) -> list[dict]:
             try:
-                sub_html = _get_html(
-                    f"{BASE}/ru/object/card/{oid}/deps",
-                    params={"Kind": "Subordinated", "NodeId": oid},
-                )
-                subordinates = _parse_deps_html(sub_html, limit=50)
+                html_d = _get_html(f"{BASE}/ru/object/card/{oid}/deps", params={"Kind": kind, "NodeId": oid})
+                return _parse_deps_html(html_d, limit=50)
             except requests.RequestException:
-                pass
-        if fnd_count > 0:
-            try:
-                fnd_html = _get_html(
-                    f"{BASE}/ru/object/card/{oid}/deps",
-                    params={"Kind": "Constituted", "NodeId": oid},
-                )
-                founded = _parse_deps_html(fnd_html, limit=50)
-            except requests.RequestException:
-                pass
+                return []
+
+        if sub_count > 0 and fnd_count > 0:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_sub = pool.submit(_fetch_deps, "Subordinated")
+                f_fnd = pool.submit(_fetch_deps, "Constituted")
+                subordinates = f_sub.result()
+                founded = f_fnd.result()
+        elif sub_count > 0:
+            subordinates = _fetch_deps("Subordinated")
+        else:
+            founded = _fetch_deps("Constituted")
 
     # Счетчики документов досье (ключи совпадают с параметром tab в get_org_dossier).
     dossier_counts: dict[str, int] = {}

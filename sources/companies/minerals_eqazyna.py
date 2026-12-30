@@ -25,11 +25,18 @@ get_subsoil_user принимает только 12-значный БИН юри
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://minerals.e-qazyna.kz"
 HEADERS = {
@@ -94,7 +101,7 @@ def _validate_jur_bin(bin_number: str | int) -> str:
 
 def _get_soup(path: str, params: dict[str, Any] | None = None) -> BeautifulSoup:
     url = path if path.startswith("http") else BASE + path
-    r = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(url, params=params, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     r.encoding = "utf-8"
     return BeautifulSoup(r.text, "html.parser")

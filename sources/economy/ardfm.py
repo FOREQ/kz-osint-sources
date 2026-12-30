@@ -26,14 +26,24 @@ from __future__ import annotations
 
 import concurrent.futures
 import io
+import json
+import os
 import re
+import sys
+import tempfile
 import threading
 import time
 import zlib
+from pathlib import Path
 from typing import Any
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://www.gov.kz"
 HEADERS = {
@@ -117,23 +127,77 @@ _QUOTES_RE = re.compile(r"""[«»"'„“”`]+""")
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 1800.0
+_DISK_CACHE_TTL = 43200.0
+_DISK_CACHE_DIR = Path(tempfile.gettempdir()) / "kz_osint_ardfm_cache"
 
 
 class LayoutChanged(RuntimeError):
     """Формат ответа или файла АРРФР на gov.kz изменился."""
 
 
-def _cache_get(key: str) -> Any:
+def _disk_cache_enabled() -> bool:
+    if os.environ.get("KZ_OSINT_ARDFM_DISK_CACHE", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return not _http.is_mocked(requests, "get")
+
+
+def _disk_cache_path(key: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", key)
+    return _DISK_CACHE_DIR / f"{safe}.json"
+
+
+def _disk_cache_get(key: str) -> Any:
+    if not _disk_cache_enabled():
+        return None
+    path = _disk_cache_path(key)
+    try:
+        if not path.exists():
+            return None
+        if (time.time() - path.stat().st_mtime) >= _DISK_CACHE_TTL:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _disk_cache_set(key: str, value: dict[str, Any]) -> None:
+    if not _disk_cache_enabled():
+        return
+    tmp: Path | None = None
+    try:
+        _DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _disk_cache_path(key)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _cache_get(key: str, *, disk: bool = False) -> Any:
     with _CACHE_LOCK:
         entry = _CACHE.get(key)
         if entry and (time.time() - entry[0]) < _CACHE_TTL:
             return entry[1]
+    if disk:
+        on_disk = _disk_cache_get(key)
+        if on_disk is not None:
+            with _CACHE_LOCK:
+                _CACHE[key] = (time.time(), on_disk)
+            return on_disk
     return None
 
 
-def _cache_set(key: str, value: Any) -> Any:
+def _cache_set(key: str, value: Any, *, disk: bool = False) -> Any:
     with _CACHE_LOCK:
         _CACHE[key] = (time.time(), value)
+    if disk and isinstance(value, dict):
+        _disk_cache_set(key, value)
     return value
 
 
@@ -190,7 +254,7 @@ def _asset_url(path: str | None) -> str | None:
 
 def _fetch_doc_meta(doc_id: str) -> dict[str, Any]:
     url = f"{BASE}/api/v1/public/content-manager/documents/{doc_id}"
-    r = requests.get(url, headers={**HEADERS, "Accept": "application/json"}, timeout=TIMEOUT)
+    r = _http.get(url, headers={**HEADERS, "Accept": "application/json"}, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     try:
         data = r.json()
@@ -412,12 +476,12 @@ def _parse_blacklist_blocks(blocks: list[str]) -> list[dict[str, Any]]:
 
 
 def _load_blacklist() -> dict[str, Any]:
-    cached = _cache_get("blacklist")
+    cached = _cache_get("blacklist", disk=True)
     if cached is not None:
         return cached
     meta = _fetch_doc_meta(BLACKLIST_DOC_ID)
     pdf_url = _pick_latest_file(meta["files"], ".pdf")
-    r = requests.get(pdf_url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(pdf_url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     blocks = _extract_pdf_blocks(r.content)
     entries = _parse_blacklist_blocks(blocks)
@@ -431,7 +495,7 @@ def _load_blacklist() -> dict[str, Any]:
         "total": len(entries),
         "entries": entries,
     }
-    return _cache_set("blacklist", payload)
+    return _cache_set("blacklist", payload, disk=True)
 
 
 def check_blacklist(query: str = "", limit: int = 30) -> dict[str, Any]:
@@ -482,7 +546,7 @@ def _load_ssr_category(cat_key: str) -> dict[str, Any]:
         return cached
     cat_id, cat_title = SSR_CATEGORIES[cat_key]
     url = f"{BASE}/memleket/entities/ardfm/financial-organizations/{cat_id}?lang=ru"
-    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     cards = soup.select(".financial-page__list .collapse, .collapse-group > div")
@@ -553,14 +617,14 @@ def _load_ssr_category(cat_key: str) -> dict[str, Any]:
 
 
 def _load_mfo_xlsx() -> dict[str, Any]:
-    cached = _cache_get("xlsx:mfo")
+    cached = _cache_get("xlsx:mfo", disk=True)
     if cached is not None:
         return cached
     import openpyxl  # noqa: PLC0415
 
     meta = _fetch_doc_meta(MFO_REGISTRY_DOC_ID)
     xlsx_url = _pick_latest_file(meta["files"], ".xlsx")
-    r = requests.get(xlsx_url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(xlsx_url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     try:
         wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
@@ -624,18 +688,18 @@ def _load_mfo_xlsx() -> dict[str, Any]:
         "total": len(items),
         "items": items,
     }
-    return _cache_set("xlsx:mfo", payload)
+    return _cache_set("xlsx:mfo", payload, disk=True)
 
 
 def _load_collectors_xlsx() -> dict[str, Any]:
-    cached = _cache_get("xlsx:collectors")
+    cached = _cache_get("xlsx:collectors", disk=True)
     if cached is not None:
         return cached
     import openpyxl  # noqa: PLC0415
 
     meta = _fetch_doc_meta(COLLECTORS_REGISTRY_DOC_ID)
     xlsx_url = _pick_latest_file(meta["files"], ".xlsx")
-    r = requests.get(xlsx_url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(xlsx_url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     try:
         wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
@@ -690,7 +754,7 @@ def _load_collectors_xlsx() -> dict[str, Any]:
         "total": len(items),
         "items": items,
     }
-    return _cache_set("xlsx:collectors", payload)
+    return _cache_set("xlsx:collectors", payload, disk=True)
 
 
 def _resolve_category(category: str) -> str:
@@ -782,11 +846,12 @@ def search_enforcement_news(query: str = "лишении лиценз", limit: i
     """
     q = _clean_text(query) or "лишении лиценз"
     size = max(1, min(int(limit or 10), 50))
-    r = requests.get(
+    r = _http.get(
         f"{BASE}/api/v2/search",
         params={"text": q, "period": "", "content_type": "news", "projects": "ardfm", "size": size, "page": 1},
         headers={**HEADERS, "Accept": "application/json"},
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     try:

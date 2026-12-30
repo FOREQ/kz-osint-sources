@@ -22,11 +22,18 @@
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://sud.gov.kz"
 HEADERS = {
@@ -64,7 +71,7 @@ def _mask_private(text: str | None) -> str | None:
 
 
 def _get_soup(url: str) -> BeautifulSoup:
-    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     r.encoding = "utf-8"
     return BeautifulSoup(r.text, "html.parser")

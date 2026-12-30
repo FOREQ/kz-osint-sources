@@ -11,10 +11,17 @@
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://stat.gov.kz"
 SEARCH_URL = BASE + "/ru/search/index.php"
@@ -55,7 +62,7 @@ def search_site(query: str, how: str = "r", date_range: str = "all", page: int =
     if date_range not in DATE_RANGES:
         raise ValueError(f"date_range: одно из {sorted(DATE_RANGES)}")
     params = {"q": query, "s": "", "how": how, "dateRange": date_range, "PAGEN_1": page}
-    r = requests.get(SEARCH_URL, params=params, headers=HEADERS, timeout=timeout)
+    r = _http.get(SEARCH_URL, params=params, headers=HEADERS, timeout=timeout, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
 
@@ -115,7 +122,7 @@ def list_table_names(section: str = "economy/prices", kind: str = "spreadsheets"
     Запрос: GET https://stat.gov.kz/ru/industries/<section>/<kind>/ (выпадающий список «Наименование»).
     Пример для economy/prices: 19521 «Индексы цен и цены на рынке жилья в Республике Казахстан».
     """
-    r = requests.get(_section_url(section, kind), headers=HEADERS, timeout=timeout)
+    r = _http.get(_section_url(section, kind), headers=HEADERS, timeout=timeout, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     sel = soup.select_one("select[name=name]")
@@ -143,7 +150,7 @@ def list_tables(section: str = "economy/prices", kind: str = "spreadsheets", nam
     """
     url = _section_url(section, kind)
     params = {"year": year or "", "type": "", "period": "", "name": name_id or ""}
-    r = requests.get(url, params=params, headers=HEADERS, timeout=timeout)
+    r = _http.get(url, params=params, headers=HEADERS, timeout=timeout, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     table = soup.select_one(".collestions-table")
@@ -183,7 +190,7 @@ def download_file(url: str, folder: str, filename: str | None = None, timeout: i
     """
     import os
     full = _check_file_url(url)
-    r = requests.get(full, headers=HEADERS, timeout=timeout)
+    r = _http.get(full, headers=HEADERS, timeout=timeout, requests_mod=requests)
     r.raise_for_status()
     ctype = r.headers.get("Content-Type", "")
     ext = {"spreadsheetml": ".xlsx", "ms-excel": ".xls", "pdf": ".pdf", "wordprocessingml": ".docx"}
@@ -216,7 +223,7 @@ def read_xlsx(url_or_path: str, sheet: str | None = None, max_rows: int = 120,
     if os.path.exists(url_or_path):
         data = open(url_or_path, "rb").read()
     else:
-        r = requests.get(_check_file_url(url_or_path), headers=HEADERS, timeout=timeout)
+        r = _http.get(_check_file_url(url_or_path), headers=HEADERS, timeout=timeout, requests_mod=requests)
         r.raise_for_status()
         data = r.content
     try:
@@ -288,7 +295,7 @@ def region_summary(param: str = "POPULATION", timeout: int = 30) -> dict:
     if not resolved:
         raise ValueError(f"param: одно из POPULATION, INFLATION, UNEMPLOYMENT_RATE, VRP, INCOME (получено {param!r})")
     url = f"{BASE}/ru/region/"
-    r = requests.get(url, params={"param": resolved}, headers=HEADERS, timeout=timeout)
+    r = _http.get(url, params={"param": resolved}, headers=HEADERS, timeout=timeout, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
 

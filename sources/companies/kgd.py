@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import warnings
@@ -27,6 +28,11 @@ from pathlib import Path
 from typing import Any
 
 import requests
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://kgd.gov.kz/services/isnaportal/open-api"
 PATH = "/services/isnaportalsync/public/taxpayer-data"
@@ -134,10 +140,11 @@ def find_taxpayer(bin_: str, name: str | None = None, nonresident: bool = False,
     params = {"taxpayerCode": bin_.strip(), "taxpayerType": "UL_NR" if nonresident else "UL"}
     if name:
         params["name"] = name
-    r = requests.get(
+    r = _http.get(
         _host() + PATH, params=params,
         headers={"X-Portal-Token": _token(token), "Accept": "application/json"},
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     return r.json().get("taxpayerPortalSearchResponses", [])
@@ -147,11 +154,12 @@ def lookup_bin(bin_number: str) -> dict:
     """Открытый поиск юрлица по 12-значному БИН на kgd.gov.kz без токена и без капчи.
     Возвращает название на ru/kk/en, РНН и тип налогоплательщика (только юрлица UL)."""
     b = _clean_bin(bin_number)
-    r = requests.get(
+    r = _http.get(
         f"{_open_base()}/knp-taxpayer",
         params={"taxpayerCode": b},
         headers=HEADERS,
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     data = r.json()
@@ -182,11 +190,12 @@ def lookup_bin(bin_number: str) -> dict:
 def check_false_deals(bin_number: str) -> dict:
     """Открытая проверка юрлица по БИН на сделки без фактического выполнения работ (КГД, без токена)."""
     b = _clean_bin(bin_number)
-    r = requests.get(
+    r = _http.get(
         f"{_open_base()}/false-deal",
         params={"iinBin": b},
         headers=HEADERS,
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     data = r.json()
@@ -225,7 +234,7 @@ def _resolve_tax_org(region: str) -> tuple[str, str]:
     if cached and (time.time() - cached[0]) < _CACHE_TTL:
         orgs = cached[1]
     else:
-        r = requests.get(f"{_open_base()}/tax-org/search", params={"levels": "1,2"}, headers=HEADERS, timeout=TIMEOUT)
+        r = _http.get(f"{_open_base()}/tax-org/search", params={"levels": "1,2"}, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
         r.raise_for_status()
         orgs = r.json() if isinstance(r.json(), list) else []
         _CACHE["tax_orgs"] = (time.time(), orgs)
@@ -267,11 +276,12 @@ def _load_registry_index(category: str, tax_org_code: str) -> dict[str, list[dic
     r = None
     for attempt in range(2):
         try:
-            r = requests.get(
+            r = _http.get(
                 url,
                 params={"language": "rus", "type": category, "taxOrgCode": tax_org_code},
                 headers={"User-Agent": HEADERS["User-Agent"]},
                 timeout=90,
+                requests_mod=requests,
             )
             r.raise_for_status()
             break

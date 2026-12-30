@@ -25,6 +25,7 @@ import datetime as dt
 import html as html_lib
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,9 @@ HEADERS = {
 TIMEOUT = 30
 
 _SOURCES_ROOT = Path(__file__).resolve().parent.parent
+if str(_SOURCES_ROOT) not in sys.path:
+    sys.path.append(str(_SOURCES_ROOT))
+import _http  # noqa: E402
 
 _HOMEPORTAL_REGIONS: dict[str, int] = {
     "астана": 1,
@@ -219,6 +223,7 @@ _AIFC_INACTIVE_STATUSES: tuple[str, ...] = (
 )
 
 _CACHE: dict[str, tuple[float, Any]] = {}
+_CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 1800.0
 
 
@@ -227,14 +232,16 @@ class LayoutChanged(RuntimeError):
 
 
 def _cache_get(key: str) -> Any:
-    entry = _CACHE.get(key)
-    if entry and (time.time() - entry[0]) < _CACHE_TTL:
-        return entry[1]
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if entry and (time.time() - entry[0]) < _CACHE_TTL:
+            return entry[1]
     return None
 
 
 def _cache_set(key: str, value: Any) -> Any:
-    _CACHE[key] = (time.time(), value)
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.time(), value)
     return value
 
 
@@ -302,7 +309,7 @@ def _resolve_homeportal_region(region: str | int | None) -> int | None:
             return rid
     regions = _cache_get("hp_regions")
     if regions is None:
-        r = requests.get(f"{BASE}/regions", headers=HEADERS, timeout=TIMEOUT)
+        r = _http.get(f"{BASE}/regions", headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
         r.raise_for_status()
         data = r.json()
         regions = data.get("data", data) if isinstance(data, dict) else data
@@ -350,7 +357,7 @@ def search_projects(query: str = "", region: str = "", authority: str = "", limi
     if q_search:
         payload["search"] = q_search
 
-    r = requests.post(f"{BASE}/getobjects", json=payload, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.post(f"{BASE}/getobjects", json=payload, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     rows = _unwrap_list(r.json())
 
@@ -358,7 +365,7 @@ def search_projects(query: str = "", region: str = "", authority: str = "", limi
     # перебираем полный список региона/РК и фильтруем локально.
     if not rows and q:
         fallback_payload = {"region_id": rid} if rid is not None else {}
-        r2 = requests.post(f"{BASE}/getobjects", json=fallback_payload, headers=HEADERS, timeout=TIMEOUT)
+        r2 = _http.post(f"{BASE}/getobjects", json=fallback_payload, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
         r2.raise_for_status()
         rows = _unwrap_list(r2.json())
 
@@ -445,7 +452,7 @@ def get_project(object_id: int | str, include_reports: bool = True) -> dict:
     oid = str(object_id or "").strip()
     if not oid.isdigit():
         raise ValueError("object_id должен быть числовым ID объекта с homeportal.kz (из search_projects)")
-    r = requests.get(f"{BASE}/objects-detail/{oid}", headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(f"{BASE}/objects-detail/{oid}", headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     raw = r.json()
     if not isinstance(raw, dict):
@@ -485,7 +492,7 @@ def get_project(object_id: int | str, include_reports: bool = True) -> dict:
     progress = None
     if include_reports:
         try:
-            rr = requests.get(f"{BASE}/public/objects/{oid}/reports", headers=HEADERS, timeout=TIMEOUT)
+            rr = _http.get(f"{BASE}/public/objects/{oid}/reports", headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
             if rr.status_code == 200:
                 progress = _pick_latest_report(rr.json())
         except Exception:
@@ -575,104 +582,101 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
             return True
         return _text_matches(q, *text_parts)
 
-    # 1. Республиканский реестр ст. 12-1 (homeportal.kz)
-    bl_matches: list[dict] = []
-    bl_error = ""
-    try:
-        r = requests.get(
-            f"{BASE}/developer-blacklist",
-            params={"is_paginate": 1, "page": 1, "per_page": 100},
-            headers=HEADERS,
-            timeout=TIMEOUT,
-        )
-        r.raise_for_status()
-        rows = _unwrap_list(r.json())
-        for row in rows:
-            r_bin = _clean_bin(row.get("bin"))
-            r_reg = _ru_text(row.get("region"))
-            if reg_low and reg_low not in _norm(r_reg) and reg_low not in _norm(row.get("address")):
-                if not target_bin and not q_low:
-                    continue
-            if _matches([row.get("name"), row.get("address"), r_reg], r_bin):
-                rec = {
-                    "id": row.get("id"),
-                    "name": row.get("name"),
-                    "bin": r_bin,
-                    "region": r_reg,
-                    "address": row.get("address"),
-                    "registry_date": row.get("registry_date"),
-                    "registry_until": row.get("registry_until"),
-                }
-                if len(bl_matches) < 5 and row.get("id"):
-                    try:
-                        ro = requests.get(
-                            f"{BASE}/developer-blacklist/{row['id']}/objects",
-                            headers=HEADERS,
-                            timeout=TIMEOUT,
-                        )
-                        if ro.status_code == 200:
-                            objs = _unwrap_list(ro.json())
-                            rec["objects"] = [
-                                {
-                                    "name": o.get("name_ru") or o.get("name") or o.get("name_kk"),
-                                    "address": o.get("address_ru") or o.get("address"),
-                                }
-                                for o in objs[:10]
-                            ]
-                    except Exception:
-                        pass
-                bl_matches.append(rec)
-    except Exception as exc:
-        bl_error = str(exc)[:200]
-
-    # 2. Незаконные ЖК без разрешений (homeportal.kz)
-    illegal_matches: list[dict] = []
-    illegal_error = ""
-    try:
-        for page in (1, 2, 3):
-            r = requests.post(f"{BASE}/illegal-objects", params={"page": page}, headers=HEADERS, timeout=TIMEOUT)
+    def _check_art12_1() -> tuple[list[dict], str]:
+        bl_matches: list[dict] = []
+        try:
+            r = _http.get(
+                f"{BASE}/developer-blacklist",
+                params={"is_paginate": 1, "page": 1, "per_page": 100},
+                headers=HEADERS,
+                timeout=TIMEOUT,
+                requests_mod=requests,
+            )
             r.raise_for_status()
             rows = _unwrap_list(r.json())
-            if not rows:
-                break
             for row in rows:
-                r_bin = _clean_bin(row.get("bin") or row.get("developer_bin"))
+                r_bin = _clean_bin(row.get("bin"))
                 r_reg = _ru_text(row.get("region"))
-                if reg_low and not target_bin and not q_low and reg_low not in _norm(r_reg):
-                    continue
-                if _matches([
-                    row.get("building_name"),
-                    row.get("residential_complex"),
-                    row.get("name"),
-                    row.get("developer_name"),
-                    row.get("address"),
-                ], r_bin):
-                    illegal_matches.append({
+                if reg_low and reg_low not in _norm(r_reg) and reg_low not in _norm(row.get("address")):
+                    if not target_bin and not q_low:
+                        continue
+                if _matches([row.get("name"), row.get("address"), r_reg], r_bin):
+                    rec = {
                         "id": row.get("id"),
-                        "building_name": row.get("building_name") or row.get("residential_complex") or row.get("name"),
-                        "developer_name": row.get("developer_name") or row.get("name"),
-                        "developer_bin": r_bin,
+                        "name": row.get("name"),
+                        "bin": r_bin,
                         "region": r_reg,
                         "address": row.get("address"),
-                        "apz_number": row.get("apz_number"),
-                        "expertise_number": row.get("expertise_number"),
-                        "notification_number": row.get("notification_number"),
-                    })
-            if len(rows) < 15:
-                break
-    except Exception as exc:
-        illegal_error = str(exc)[:200]
+                        "registry_date": row.get("registry_date"),
+                        "registry_until": row.get("registry_until"),
+                    }
+                    if len(bl_matches) < 5 and row.get("id"):
+                        try:
+                            ro = _http.get(
+                                f"{BASE}/developer-blacklist/{row['id']}/objects",
+                                headers=HEADERS,
+                                timeout=TIMEOUT,
+                                requests_mod=requests,
+                            )
+                            if ro.status_code == 200:
+                                objs = _unwrap_list(ro.json())
+                                rec["objects"] = [
+                                    {
+                                        "name": o.get("name_ru") or o.get("name") or o.get("name_kk"),
+                                        "address": o.get("address_ru") or o.get("address"),
+                                    }
+                                    for o in objs[:10]
+                                ]
+                        except Exception:
+                            pass
+                    bl_matches.append(rec)
+            return bl_matches, ""
+        except Exception as exc:
+            return bl_matches, str(exc)[:200]
 
-    # 3. Гарантийные случаи КЖК (khc.kz, status=3)
-    # В API khc.kz нет БИН (только название ЖК). При поиске строго по БИН без названия
-    # не возвращаем чужие гарантийные случаи города, чтобы избежать ложного обвинения.
-    warranty_cases: list[dict] = []
-    khc_error = ""
-    khc_note = ""
-    q_name_only = _clean_search_query(q) if (q and _clean_bin(q) != q.strip()) else ""
-    if target_bin and not q_name_only:
-        khc_note = "khc.kz не хранит БИН; для проверки гарантийных случаев передайте название ЖК в query."
-    else:
+    def _check_illegal() -> tuple[list[dict], str]:
+        illegal_matches: list[dict] = []
+        try:
+            for page in (1, 2, 3):
+                r = _http.post(f"{BASE}/illegal-objects", params={"page": page}, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
+                r.raise_for_status()
+                rows = _unwrap_list(r.json())
+                if not rows:
+                    break
+                for row in rows:
+                    r_bin = _clean_bin(row.get("bin") or row.get("developer_bin"))
+                    r_reg = _ru_text(row.get("region"))
+                    if reg_low and not target_bin and not q_low and reg_low not in _norm(r_reg):
+                        continue
+                    if _matches([
+                        row.get("building_name"),
+                        row.get("residential_complex"),
+                        row.get("name"),
+                        row.get("developer_name"),
+                        row.get("address"),
+                    ], r_bin):
+                        illegal_matches.append({
+                            "id": row.get("id"),
+                            "building_name": row.get("building_name") or row.get("residential_complex") or row.get("name"),
+                            "developer_name": row.get("developer_name") or row.get("name"),
+                            "developer_bin": r_bin,
+                            "region": r_reg,
+                            "address": row.get("address"),
+                            "apz_number": row.get("apz_number"),
+                            "expertise_number": row.get("expertise_number"),
+                            "notification_number": row.get("notification_number"),
+                        })
+                if len(rows) < 15:
+                    break
+            return illegal_matches, ""
+        except Exception as exc:
+            return illegal_matches, str(exc)[:200]
+
+    def _check_khc() -> tuple[list[dict], str, str]:
+        warranty_cases: list[dict] = []
+        q_name_only = _clean_search_query(q) if (q and _clean_bin(q) != q.strip()) else ""
+        if target_bin and not q_name_only:
+            return [], "", "khc.kz не хранит БИН; для проверки гарантийных случаев передайте название ЖК в query."
         try:
             target_cities: list[tuple[int, str]] = []
             if reg_low:
@@ -682,11 +686,12 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
             if not target_cities:
                 target_cities = [(47, "г. Астана"), (46, "г. Алматы"), (45, "г. Шымкент")]
             for cid, cname in target_cities:
-                r = requests.get(
+                r = _http.get(
                     f"{KHC_API}/houses",
                     params={"city": cid, "lang": "ru", "status": 3},
                     headers=HEADERS,
                     timeout=TIMEOUT,
+                    requests_mod=requests,
                 )
                 if r.status_code != 200:
                     continue
@@ -696,24 +701,35 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
                     if q_name_only and not _text_matches(q_name_only, name):
                         continue
                     warranty_cases.append({"id": row.get("ID"), "name": name, "city": cname, "status": "Гарантийный случай"})
+            return warranty_cases, "", ""
         except Exception as exc:
-            khc_error = str(exc)[:200]
+            return warranty_cases, str(exc)[:200], ""
 
-    # 4. Черные списки акиматов на gov.kz (Астана, Алматы, Шымкент)
-    akimat_matches: list[dict] = []
-    akimat_errors: list[str] = []
-    if q_low and q_low != target_bin:
-        mapped_city = next((ck for alias, ck in _AKIMAT_CITY_ALIASES.items() if alias in reg_low), None) if reg_low else None
-        check_cities = [mapped_city] if mapped_city else list(_AKIMAT_BLACKLIST_NEWS)
-        for ckey in check_cities:
-            try:
-                pub_date, lines = _fetch_akimat_blacklist_lines(ckey)
-                for ln in lines:
-                    if _text_matches(q, ln):
-                        akimat_matches.append({"city": ckey, "list_date": pub_date, "entry": ln})
-            except Exception as exc:
-                akimat_errors.append(f"{ckey}: {str(exc)[:100]}")
-    akimat_error = "; ".join(akimat_errors)[:200]
+    def _check_akimats() -> tuple[list[dict], str]:
+        akimat_matches: list[dict] = []
+        akimat_errors: list[str] = []
+        if q_low and q_low != target_bin:
+            mapped_city = next((ck for alias, ck in _AKIMAT_CITY_ALIASES.items() if alias in reg_low), None) if reg_low else None
+            check_cities = [mapped_city] if mapped_city else list(_AKIMAT_BLACKLIST_NEWS)
+            for ckey in check_cities:
+                try:
+                    pub_date, lines = _fetch_akimat_blacklist_lines(ckey)
+                    for ln in lines:
+                        if _text_matches(q, ln):
+                            akimat_matches.append({"city": ckey, "list_date": pub_date, "entry": ln})
+                except Exception as exc:
+                    akimat_errors.append(f"{ckey}: {str(exc)[:100]}")
+        return akimat_matches, "; ".join(akimat_errors)[:200]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        f_bl = pool.submit(_check_art12_1)
+        f_ill = pool.submit(_check_illegal)
+        f_khc = pool.submit(_check_khc)
+        f_ak = pool.submit(_check_akimats)
+        bl_matches, bl_error = f_bl.result()
+        illegal_matches, illegal_error = f_ill.result()
+        warranty_cases, khc_error, khc_note = f_khc.result()
+        akimat_matches, akimat_error = f_ak.result()
 
     total_hits = len(bl_matches) + len(illegal_matches) + len(warranty_cases) + len(akimat_matches)
     out: dict[str, Any] = {
@@ -755,7 +771,7 @@ def search_expertise(query: str = "", customer: str = "", bin_number: str = "",
     if cust:
         body["customerName"] = cust
 
-    r = requests.post(f"{QPORTAL_API}/search", json=body, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.post(f"{QPORTAL_API}/search", json=body, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     raw = r.json()
     if not isinstance(raw, dict):
@@ -788,7 +804,7 @@ def search_expertise(query: str = "", customer: str = "", bin_number: str = "",
         }
         if include_details and idx < 3 and item.get("projectId"):
             try:
-                ri = requests.post(
+                ri = _http.post(
                     f"{QPORTAL_API}/projectInfo",
                     json={
                         "projectId": item["projectId"],
@@ -796,6 +812,7 @@ def search_expertise(query: str = "", customer: str = "", bin_number: str = "",
                     },
                     headers=HEADERS,
                     timeout=TIMEOUT,
+                    requests_mod=requests,
                 )
                 if ri.status_code == 200:
                     info = ri.json()
@@ -854,11 +871,12 @@ def search_ecoportal(query: str = "", region: str = "Астана", kind: str = 
     cache_key = f"eco_{oblast_id}_{kind_code}"
     parsed = _cache_get(cache_key)
     if parsed is None:
-        r = requests.get(
+        r = _http.get(
             f"{ECOPORTAL_BASE}/Rubric/PublicService/Index",
             params=params,
             headers=HEADERS,
             timeout=45,
+            requests_mod=requests,
         )
         r.raise_for_status()
         soup = BeautifulSoup(html_lib.unescape(r.text), "html.parser")
@@ -906,7 +924,7 @@ def search_ecoportal(query: str = "", region: str = "Астана", kind: str = 
 def _kgd_quick_check(bin_val: str) -> dict:
     out: dict[str, Any] = {"bin": bin_val}
     try:
-        r = requests.get(f"{KGD_OPEN_API}/knp-taxpayer", params={"taxpayerCode": bin_val}, headers=HEADERS, timeout=15)
+        r = _http.get(f"{KGD_OPEN_API}/knp-taxpayer", params={"taxpayerCode": bin_val}, headers=HEADERS, timeout=15, requests_mod=requests)
         if r.status_code == 200 and isinstance(r.json(), list) and r.json():
             rec = r.json()[0]
             tp = str(rec.get("type") or "").upper()
@@ -922,7 +940,7 @@ def _kgd_quick_check(bin_val: str) -> dict:
     except Exception as exc:
         out["taxpayer_error"] = str(exc)[:140]
     try:
-        rf = requests.get(f"{KGD_OPEN_API}/false-deal", params={"iinBin": bin_val}, headers=HEADERS, timeout=15)
+        rf = _http.get(f"{KGD_OPEN_API}/false-deal", params={"iinBin": bin_val}, headers=HEADERS, timeout=15, requests_mod=requests)
         if rf.status_code == 200 and isinstance(rf.json(), list):
             deals = rf.json()
             out["false_deals_count"] = len(deals)

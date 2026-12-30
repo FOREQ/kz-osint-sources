@@ -7,12 +7,20 @@
 """
 from __future__ import annotations
 
+import concurrent.futures
 import html
 import os
 import re
+import sys
+from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://opi.dfo.kz"
 HEADERS = {"User-Agent": "Mozilla/5.0 (kz-osint-sources)", "Accept-Language": "ru"}
@@ -47,7 +55,7 @@ def find_company(bin_or_name: str, only_active: bool = True) -> list[dict]:
     }
     if only_active:
         params["flBlock"] = DEFAULT_BLOCK
-    r = requests.get(f"{BASE}/ru/opi/list", params=params, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(f"{BASE}/ru/opi/list", params=params, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     out = []
     for m in _CARD.finditer(r.text):
@@ -72,7 +80,7 @@ def get_report_types(object_id: str) -> list[dict]:
     GET /ru/report-json/<id>/get-plugins -> [{PluginId, PluginName, ReportsCount}]
     Например: "665 - для нефинансовых организаций", "189 - ежеквартальная",
     "Аффилированные лица", "Корпоративные события"."""
-    r = requests.get(f"{BASE}/ru/report-json/{object_id}/get-plugins", headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(f"{BASE}/ru/report-json/{object_id}/get-plugins", headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     return r.json()
 
@@ -80,9 +88,9 @@ def get_report_types(object_id: str) -> list[dict]:
 def get_reports(object_id: str, plugin_id: str) -> list[dict]:
     """Отчеты одного вида. GET /ru/report-json/<id>/get-reports?pluginId=<PluginId>
     -> [{ReportId, LoadDate}]"""
-    r = requests.get(
+    r = _http.get(
         f"{BASE}/ru/report-json/{object_id}/get-reports",
-        params={"pluginId": plugin_id}, headers=HEADERS, timeout=TIMEOUT,
+        params={"pluginId": plugin_id}, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests,
     )
     r.raise_for_status()
     return r.json()
@@ -93,10 +101,10 @@ def get_report_sections(object_id: str, plugin_id: str, report_id: int | str) ->
     -> [{NodeId, NodeName}]: Информация об отчете, Профиль, Финансовая
     отчетность, Пояснительная записка, Решение об утверждении, Аудиторский
     отчет, Прикрепленные файлы."""
-    r = requests.get(
+    r = _http.get(
         f"{BASE}/ru/report-json/{object_id}/get-nodes",
         params={"pluginId": plugin_id, "reportId": report_id},
-        headers=HEADERS, timeout=TIMEOUT,
+        headers=HEADERS, timeout=TIMEOUT, requests_mod=requests,
     )
     r.raise_for_status()
     return r.json()
@@ -123,11 +131,12 @@ def get_financials(bin_or_name_or_id: str) -> dict:
     операционная (opProfit) и чистая прибыль (net), штат (employees), активы (assets),
     деньги (cash), долг (debt), капитал (equity), налоги (taxes), дивиденды (dividends)."""
     object_id = _resolve_object_id(bin_or_name_or_id)
-    r = requests.get(
+    r = _http.get(
         f"{BASE}/ru/opi-analytics/profile",
         params={"ObjectId": object_id},
         headers=HEADERS,
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     data = r.json()
@@ -143,10 +152,11 @@ def get_audit_reports(bin_or_name_or_id: str) -> dict:
     GET /ru/render-blocks/<id>/card-audit-reports (без входа и без браузера).
     Возвращает год, дату отчета, аудитора, заключение, размер и прямую ссылку url."""
     object_id = _resolve_object_id(bin_or_name_or_id)
-    r = requests.get(
+    r = _http.get(
         f"{BASE}/ru/render-blocks/{object_id}/card-audit-reports",
         headers=HEADERS,
         timeout=TIMEOUT,
+        requests_mod=requests,
     )
     r.raise_for_status()
     raw = r.json()
@@ -209,21 +219,28 @@ def get_report_files(object_id: str, plugin_id: str, report_id: int | str,
             if not any(w in str(n.get("NodeName") or "").lower() for w in skip_words)
         ] or all_nodes
 
-    found_files: list[dict] = []
-    for n in nodes:
-        nid = n.get("NodeId")
-        nname = n.get("NodeName") or f"node_{nid}"
-        r = requests.get(
+    def _fetch_node_files(node: dict) -> list[dict]:
+        nid = node.get("NodeId")
+        nname = node.get("NodeName") or f"node_{nid}"
+        r = _http.get(
             f"{BASE}/ru/render-blocks/{oid}/get-node-data",
             params={"pluginId": plugin_id, "reportId": report_id, "nodeId": nid},
             headers=HEADERS,
             timeout=TIMEOUT,
+            requests_mod=requests,
         )
         if r.status_code != 200:
-            continue
+            return []
         r.encoding = "utf-8"
-        for f in _parse_node_files(r.text):
-            found_files.append({"node_id": nid, "node_name": nname, **f})
+        return [{"node_id": nid, "node_name": nname, **f} for f in _parse_node_files(r.text)]
+
+    found_files: list[dict] = []
+    if len(nodes) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(nodes))) as pool:
+            for batch in pool.map(_fetch_node_files, nodes):
+                found_files.extend(batch)
+    elif nodes:
+        found_files.extend(_fetch_node_files(nodes[0]))
     return {
         "object_id": oid,
         "plugin_id": plugin_id,
@@ -245,40 +262,44 @@ def download_file(url: str, save_to: str, timeout: int = 120) -> dict:
     host = urlsplit(full).netloc.lower()
     if host != "opi.dfo.kz":
         raise ValueError("Ожидается прямая ссылка с домена opi.dfo.kz")
-    r = requests.get(full, headers=HEADERS, timeout=timeout, stream=True)
-    r.raise_for_status()
-    cd = r.headers.get("Content-Disposition") or ""
-    fname = None
-    m_star = re.search(r"filename\*\s*=\s*UTF-8''([^;\r\n]+)", cd, re.I)
-    if m_star:
-        fname = unquote(m_star.group(1)).strip().strip('"')
-    else:
-        m_plain = re.search(r'filename\s*=\s*"?([^";\r\n]+)"?', cd, re.I)
-        if m_plain:
-            fname = m_plain.group(1).strip()
-    if not fname:
-        fname = os.path.basename(urlsplit(full).path) or "dfo_file.pdf"
-    safe_fname = re.sub(r'[<>:"/\\|?*]+', "_", fname).strip() or "dfo_file.pdf"
+    r = _http.get(full, headers=HEADERS, timeout=timeout, stream=True, requests_mod=requests)
+    try:
+        r.raise_for_status()
+        cd = r.headers.get("Content-Disposition") or ""
+        fname = None
+        m_star = re.search(r"filename\*\s*=\s*UTF-8''([^;\r\n]+)", cd, re.I)
+        if m_star:
+            fname = unquote(m_star.group(1)).strip().strip('"')
+        else:
+            m_plain = re.search(r'filename\s*=\s*"?([^";\r\n]+)"?', cd, re.I)
+            if m_plain:
+                fname = m_plain.group(1).strip()
+        if not fname:
+            fname = os.path.basename(urlsplit(full).path) or "dfo_file.pdf"
+        safe_fname = re.sub(r'[<>:"/\\|?*]+', "_", fname).strip() or "dfo_file.pdf"
 
-    dest = os.path.abspath(save_to)
-    if os.path.isdir(dest) or save_to.endswith(("/", "\\")):
-        os.makedirs(dest, exist_ok=True)
-        out_path = os.path.join(dest, safe_fname)
-    else:
-        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-        out_path = dest
+        dest = os.path.abspath(save_to)
+        if os.path.isdir(dest) or save_to.endswith(("/", "\\")):
+            os.makedirs(dest, exist_ok=True)
+            out_path = os.path.join(dest, safe_fname)
+        else:
+            os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+            out_path = dest
 
-    total = 0
-    with open(out_path, "wb") as fh:
-        for chunk in r.iter_content(chunk_size=65536):
-            if chunk:
-                fh.write(chunk)
-                total += len(chunk)
+        total = 0
+        with open(out_path, "wb") as fh:
+            for chunk in r.iter_content(chunk_size=65536):
+                if chunk:
+                    fh.write(chunk)
+                    total += len(chunk)
+        content_type = r.headers.get("Content-Type", "")
+    finally:
+        r.close()
     return {
         "path": out_path,
         "bytes": total,
         "filename": safe_fname,
-        "content_type": r.headers.get("Content-Type", ""),
+        "content_type": content_type,
         "url": full,
     }
 
@@ -296,14 +317,28 @@ def company_reports(bin_or_name: str, include_empty: bool = False) -> dict:
         return {"found": []}
     obj = found[0]
     types = get_report_types(obj["object_id"])
+    non_empty = [t for t in types if t.get("ReportsCount")]
+    reports_by_idx: dict[int, list[dict]] = {}
+    if len(non_empty) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(non_empty))) as pool:
+            futs = {
+                idx: pool.submit(get_reports, obj["object_id"], t["PluginId"])
+                for idx, t in enumerate(types)
+                if t.get("ReportsCount")
+            }
+            for idx, fut in futs.items():
+                reports_by_idx[idx] = fut.result()
+    elif non_empty:
+        for idx, t in enumerate(types):
+            if t.get("ReportsCount"):
+                reports_by_idx[idx] = get_reports(obj["object_id"], t["PluginId"])
+
     filled = []
-    for t in types:
-        if t.get("ReportsCount"):
-            t["reports"] = get_reports(obj["object_id"], t["PluginId"])
-            filled.append(t)
+    for idx, t in enumerate(types):
+        if idx in reports_by_idx:
+            filled.append({**t, "reports": reports_by_idx[idx]})
         elif include_empty:
-            t["reports"] = []
-            filled.append(t)
+            filled.append({**t, "reports": []})
     return {"company": obj, "report_types": filled, "other_matches": found[1:5]}
 
 

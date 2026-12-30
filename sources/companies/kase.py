@@ -6,7 +6,15 @@
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import requests
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 BASE = "https://kase.kz"
 HEADERS = {
@@ -18,7 +26,7 @@ TIMEOUT = 30
 
 
 def _get(path: str, params: dict | None = None):
-    r = requests.get(BASE + path, params=params, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(BASE + path, params=params, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     return r.json()
 

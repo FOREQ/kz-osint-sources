@@ -387,6 +387,134 @@ class ReliabilityCacheAndLazyTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(called, ["truststore", "load_tools"])
 
+    def test_http_keep_alive_session_and_mock_delegation(self) -> None:
+        server._ensure_source_paths()
+        import _http  # noqa: PLC0415
+        import requests  # noqa: PLC0415
+
+        s1 = _http.get_session()
+        s2 = _http.get_session()
+        self.assertIs(s1, s2, "На одном потоке должна переиспользоваться та же Session")
+
+        other_sessions: list[object] = []
+
+        def worker() -> None:
+            other_sessions.append(_http.get_session())
+
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join(timeout=3.0)
+        self.assertEqual(len(other_sessions), 1)
+        self.assertIsNot(s1, other_sessions[0], "Разные потоки должны получать изолированные Session")
+
+        fake_resp = mock.Mock(status_code=200)
+        with mock.patch.object(requests, "get", return_value=fake_resp) as m_get:
+            self.assertTrue(_http.is_mocked(requests, "get"))
+            got = _http.get("https://example.kz/test", timeout=5, requests_mod=requests)
+        self.assertIs(got, fake_resp)
+        m_get.assert_called_once_with("https://example.kz/test", timeout=5)
+
+        # Проверяем делегирование в requests.request, запрет timeout=None и отключение cookies
+        with mock.patch.object(requests, "request", return_value=fake_resp) as m_req:
+            got2 = _http.get("https://example.kz/test2", timeout=5, requests_mod=requests)
+        self.assertIs(got2, fake_resp)
+        m_req.assert_called_once_with("GET", "https://example.kz/test2", timeout=5)
+        with self.assertRaises(ValueError):
+            _http.get("https://example.kz/test3", timeout=None, requests_mod=requests)  # type: ignore[arg-type]
+        self.assertEqual(tuple(s1.cookies.get_policy().allowed_domains()), ())
+
+    def test_ardfm_disk_cache_roundtrip_and_mock_bypass(self) -> None:
+        import tempfile  # noqa: PLC0415
+
+        server._ensure_source_paths()
+        import ardfm  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory(prefix="kz_ardfm_cache_") as tmp:
+            with mock.patch.object(ardfm, "_DISK_CACHE_DIR", Path(tmp)):
+                ardfm._CACHE.clear()
+                sample = {"title": "Test", "total": 1, "entries": [{"name": "X"}]}
+                ardfm._cache_set("unit_test_key", sample, disk=True)
+                ardfm._CACHE.clear()
+                loaded = ardfm._cache_get("unit_test_key", disk=True)
+                self.assertEqual(loaded, sample)
+
+                # TTL=0 и поврежденный JSON безопасно игнорируются
+                with mock.patch.object(ardfm, "_DISK_CACHE_TTL", 0.0):
+                    ardfm._CACHE.clear()
+                    self.assertIsNone(ardfm._cache_get("unit_test_key", disk=True))
+                ardfm._disk_cache_path("unit_test_key").write_text("{corrupt", encoding="utf-8")
+                ardfm._CACHE.clear()
+                self.assertIsNone(ardfm._cache_get("unit_test_key", disk=True))
+
+                # Переменная KZ_OSINT_ARDFM_DISK_CACHE=0 отключает дисковый кэш
+                with mock.patch.dict(os.environ, {"KZ_OSINT_ARDFM_DISK_CACHE": "0"}):
+                    self.assertFalse(ardfm._disk_cache_enabled())
+
+                # При подмене requests.get дисковый кэш должен автоматически обходиться
+                with mock.patch.object(ardfm.requests, "get"):
+                    ardfm._CACHE.clear()
+                    self.assertIsNone(ardfm._cache_get("unit_test_key", disk=True))
+
+    def test_dfo_download_file_closes_response_and_company_reports_order(self) -> None:
+        import tempfile  # noqa: PLC0415
+
+        server._ensure_source_paths()
+        import dfo_opi  # noqa: PLC0415
+
+        # 1. download_file всегда закрывает response даже при raise_for_status
+        bad_resp = mock.Mock()
+        bad_resp.raise_for_status.side_effect = RuntimeError("HTTP 500")
+        with mock.patch.object(dfo_opi.requests, "get", return_value=bad_resp):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(RuntimeError):
+                    dfo_opi.download_file("https://opi.dfo.kz/file.pdf", tmp)
+        bad_resp.close.assert_called_once()
+
+        # 2. company_reports сохраняет порядок типов и не мутирует исходные словари
+        orig_types = [
+            {"PluginId": "A", "ReportsCount": 1},
+            {"PluginId": "B", "ReportsCount": 2},
+        ]
+        with (
+            mock.patch.object(dfo_opi, "find_company", return_value=[{"object_id": "123"}]),
+            mock.patch.object(dfo_opi, "get_report_types", return_value=orig_types),
+            mock.patch.object(dfo_opi, "get_reports", side_effect=lambda oid, pid: [{"ReportId": pid}]),
+        ):
+            out = dfo_opi.company_reports("941240000193")
+        self.assertEqual([t["PluginId"] for t in out["report_types"]], ["A", "B"])
+        self.assertEqual(out["report_types"][0]["reports"], [{"ReportId": "A"}])
+        self.assertNotIn("reports", orig_types[0])
+
+    def test_eqazyna_get_state_org_parallel_survives_partial_group_error(self) -> None:
+        server._ensure_source_paths()
+        import eqazyna  # noqa: PLC0415
+
+        fake_profile = {
+            "bin": "000740000728",
+            "name": "АО Тест",
+            "registry": {"capital": 1000, "gosParticipation": 100},
+            "finance": [{"year": 2025, "revenue": 100, "profit": 10, "assets": 500}],
+        }
+
+        def fake_html(url: str, params=None) -> str:
+            grp = (params or {}).get("Group")
+            if grp == "capital":
+                raise eqazyna.requests.ConnectionError("transient")
+            if grp == "links":
+                return '<button data-url="Kind=Subordinated"><span class="goc-count">1</span></button>'
+            if (params or {}).get("Kind") == "Subordinated":
+                return '<div class="goc-tree-i"><a href="/ru/object/card/12345/view">Дочка</a><span class="goc-mono">990140000001</span></div>'
+            return '<dl class="goc-kv"><dt>БИН</dt><dd>000740000728</dd></dl>'
+
+        with (
+            mock.patch.object(eqazyna, "_get_json", return_value=fake_profile),
+            mock.patch.object(eqazyna, "_get_html", side_effect=fake_html),
+        ):
+            res = eqazyna.get_state_org("310049881270000000")
+        self.assertEqual(res["bin"], "000740000728")
+        self.assertEqual(res["governance"]["subordinates_count"], 1)
+        self.assertEqual(len(res["governance"]["subordinates"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -801,6 +801,9 @@ def make_tool(src: Source, func_name: str, fn, include_note: bool = True):
 
 
 def _ensure_source_paths() -> None:
+    root_src = str(SOURCES_DIR)
+    if root_src not in sys.path:
+        sys.path.append(root_src)
     for folder in sorted({s.folder for s in SOURCES}):
         path = str(SOURCES_DIR / folder)
         if path not in sys.path:

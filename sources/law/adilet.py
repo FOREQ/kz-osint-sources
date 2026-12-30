@@ -11,10 +11,16 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup
+
+_SRC_ROOT = str(Path(__file__).resolve().parent.parent)
+if _SRC_ROOT not in sys.path:
+    sys.path.append(_SRC_ROOT)
+import _http  # noqa: E402
 
 from zan_gov_kz import get_npa, search_npa
 
@@ -60,8 +66,8 @@ def search_docs(query: str, lang: str = "rus", limit: int = 10) -> list[dict]:
     Возвращает [{adilet_number, title, url, old_url}].
     Контрольный запрос (22.12.2026): "правил прикрепления физических лиц" -> V2000021642."""
     lang = "kaz" if lang == "kaz" else "rus"
-    r = requests.get(f"{BASE}/{lang}/search/docs", params={"fulltext": query},
-                     headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(f"{BASE}/{lang}/search/docs", params={"fulltext": query},
+                  headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     out: list[dict] = []
@@ -97,7 +103,7 @@ def get_doc(adilet_number: str, lang: str = "rus", save_to: str | None = None) -
     lang = "kaz" if lang == "kaz" else "rus"
     ngr = parse_adilet_number(adilet_number)["adilet_number"]
     url = f"{BASE}/{lang}/docs/{ngr}"
-    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    r = _http.get(url, headers=HEADERS, timeout=TIMEOUT, requests_mod=requests)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     article = soup.select_one("article") or soup.select_one("#content")

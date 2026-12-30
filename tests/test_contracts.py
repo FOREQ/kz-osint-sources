@@ -227,10 +227,13 @@ class RegistryContractTests(unittest.TestCase):
                     isinstance(node.func, ast.Attribute)
                     and node.func.attr in http_methods
                     and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "requests"
+                    and node.func.value.id in {"requests", "_http"}
                 ):
-                    if not any(kw.arg == "timeout" for kw in node.keywords):
-                        missing_timeout.append(f"{rel}:{node.lineno} requests.{node.func.attr}")
+                    timeout_kw = next((kw for kw in node.keywords if kw.arg == "timeout"), None)
+                    if timeout_kw is None or (
+                        isinstance(timeout_kw.value, ast.Constant) and timeout_kw.value.value is None
+                    ):
+                        missing_timeout.append(f"{rel}:{node.lineno} {node.func.value.id}.{node.func.attr}")
                 for kw in node.keywords:
                     if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
                         disabled_tls.append(f"{rel}:{node.lineno}")
