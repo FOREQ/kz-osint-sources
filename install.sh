@@ -185,13 +185,27 @@ else
   fi
   echo "      .venv готово."
   if [ "$OFFLINE" -eq 0 ]; then
-    step_msg "5/6" "Установка 6 библиотек (обычно 15-40 сек, ниже идет живой прогресс)..."
-    if [ -n "$UV_BIN" ]; then
-      "$UV_BIN" pip install --python "$VENV_PYTHON" -r "$SCRIPT_DIR/requirements.txt"
-    else
-      "$VENV_PYTHON" -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r "$SCRIPT_DIR/requirements.txt"
+    REQ_FILE="$SCRIPT_DIR/requirements.txt"
+    STAMP_FILE="$VENV_DIR/.requirements.sha256"
+    REQ_HASH="$("$VENV_PYTHON" -c "import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())" "$REQ_FILE")"
+    NEED_INSTALL=1
+    if [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" = "$REQ_HASH" ]; then
+      if "$VENV_PYTHON" -c "import mcp, requests, bs4, openpyxl, pyproj, truststore" >/dev/null 2>&1; then
+        NEED_INSTALL=0
+      fi
     fi
-    echo "      Все зависимости установлены."
+    step_msg "5/6" "Проверка 6 библиотек (при обновлении пропускается, если зависимости не менялись)..."
+    if [ "$NEED_INSTALL" -eq 0 ]; then
+      echo "      Все зависимости уже актуальны (загрузка из сети не требуется)."
+    else
+      if [ -n "$UV_BIN" ]; then
+        "$UV_BIN" pip install --python "$VENV_PYTHON" -r "$REQ_FILE"
+      else
+        "$VENV_PYTHON" -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r "$REQ_FILE"
+      fi
+      printf '%s' "$REQ_HASH" > "$STAMP_FILE"
+      echo "      Все зависимости установлены."
+    fi
   fi
 fi
 
@@ -216,6 +230,6 @@ TOTAL_SEC=$(( $(date +%s) - START_TS ))
 echo ""
 echo "============================================================"
 echo "  [####################] 100%  |  ГОТОВО за ${TOTAL_SEC} сек!"
-echo "  26 источников (114 функций) подключены."
+echo "  $TOOL_SUMMARY"
 echo "  Перезапустите Claude Desktop / Claude Code / Antigravity / ChatGPT Desktop / Grok."
 echo "============================================================"

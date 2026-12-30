@@ -75,6 +75,17 @@ class MacOSSimulationTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, f"bash -n install.sh failed: {res.stderr}")
 
+        update_cmd = ROOT / "update.command"
+        upd_raw = update_cmd.read_bytes()
+        self.assertTrue(upd_raw.startswith(b"#!/usr/bin/env bash\n"), "update.command должен иметь Unix LF")
+        self.assertNotIn(b"\r\n", upd_raw, "update.command содержит CRLF")
+        res_upd = subprocess.run(
+            [bash, "-n", win_to_posix(update_cmd)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res_upd.returncode, 0, f"bash -n update.command failed: {res_upd.stderr}")
+        self.assertTrue((ROOT / "update.bat").exists(), "Отсутствует update.bat для Windows")
+
     def test_macos_full_install_simulation(self) -> None:
         bash = find_bash()
         if not bash:

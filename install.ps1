@@ -145,22 +145,41 @@ if ($SkipVenv) {
     }
 
     if (-not $Offline) {
-        Show-Bar 5 6 "Загрузка 6 модулей (mcp, законы, БНС, Excel, кадастр ЕГКН, SSL)"
-        Write-Host "  [*] Подключаем: mcp -> requests/bs4 -> openpyxl -> pyproj -> truststore" -ForegroundColor DarkGray
-        if ($UvExe) {
-            & $UvExe pip install --python $VenvPython -r (Join-Path $RepoRoot "requirements.txt")
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
-        } else {
-            & $VenvPython -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r (Join-Path $RepoRoot "requirements.txt")
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через pip" }
+        $ReqFile = Join-Path $RepoRoot "requirements.txt"
+        $StampFile = Join-Path $VenvDir ".requirements.sha256"
+        $ReqHash = (Get-FileHash -Algorithm SHA256 -Path $ReqFile).Hash
+        $NeedInstall = $true
+        if (Test-Path $StampFile) {
+            $PrevHash = (Get-Content -Raw -Path $StampFile -ErrorAction SilentlyContinue)
+            if ($PrevHash -and ($PrevHash.Trim() -eq $ReqHash)) {
+                & $VenvPython -c "import mcp, requests, bs4, openpyxl, pyproj, truststore" 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    $NeedInstall = $false
+                }
+            }
         }
-        Ok-Msg "Все 6 библиотек установлены!"
+        Show-Bar 5 6 "Проверка 6 библиотек (mcp, законы, БНС, Excel, кадастр ЕГКН, SSL)"
+        if (-not $NeedInstall) {
+            Ok-Msg "Все 6 библиотек уже актуальны (загрузка из сети не требуется)"
+        } else {
+            Write-Host "  [*] Подключаем: mcp -> requests/bs4 -> openpyxl -> pyproj -> truststore" -ForegroundColor DarkGray
+            if ($UvExe) {
+                & $UvExe pip install --python $VenvPython -r $ReqFile
+                if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через uv" }
+            } else {
+                & $VenvPython -m pip install --disable-pip-version-check --prefer-binary --progress-bar on -r $ReqFile
+                if ($LASTEXITCODE -ne 0) { throw "Не удалось установить зависимости через pip" }
+            }
+            Set-Content -Path $StampFile -Value $ReqHash -Encoding Ascii -NoNewline
+            Ok-Msg "Все 6 библиотек установлены!"
+        }
     }
 }
 
-Show-Bar 6 6 "Запуск проверки 26 источников и подключение к чату"
+Show-Bar 6 6 "Проверка MCP-инструментов и подключение к клиентам"
 $ListOut = & $VenvPython (Join-Path $RepoRoot "mcp\server.py") --list
-Ok-Msg ("MCP-сервер в строю: " + ($ListOut | Select-Object -Last 1))
+$SummaryLine = ($ListOut | Select-Object -Last 1)
+Ok-Msg ("MCP-сервер в строю: " + $SummaryLine)
 
 if (-not $Offline -and -not $SkipCheck) {
     Write-Host "  [*] Пингуем живые реестры РК (KASE, Нацбанк, KazNIC)..." -ForegroundColor Yellow
@@ -185,7 +204,7 @@ $TotalSec = [int]((Get-Date) - $StartTime).TotalSeconds
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  [####################] 100%  |  ГОТОВО за ${TotalSec} сек!" -ForegroundColor Green
-Write-Host "  26 источников (114 функций) подключены." -ForegroundColor Green
-Write-Host "  Перезапустите ChatGPT Desktop (включая иконку в трее)" -ForegroundColor Green
+Write-Host "  $SummaryLine" -ForegroundColor Green
+Write-Host "  Перезапустите ИИ-клиент (Claude / Antigravity / ChatGPT Desktop / Grok)" -ForegroundColor Green
 Write-Host "  и задайте любой вопрос по Казахстану!" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green

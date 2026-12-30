@@ -7,7 +7,7 @@
 $ErrorActionPreference = "Stop"
 $t0 = Get-Date
 
-$InstallDir = if ($env:KZ_OSINT_DIR) { $env:KZ_OSINT_DIR } else { Join-Path $HOME "kz-osint-sources" }
+$InstallDir = if ($env:KZ_OSINT_DIR) { $env:KZ_OSINT_DIR.TrimEnd('\', '/') } else { Join-Path $HOME "kz-osint-sources" }
 $ZipUrl = "https://github.com/FOREQ/kz-osint-sources/archive/refs/heads/main.zip"
 $TmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("kz-osint-setup-" + [guid]::NewGuid().ToString("N"))
 $ZipPath = Join-Path $TmpRoot "main.zip"

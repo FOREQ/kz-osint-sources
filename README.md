@@ -188,7 +188,7 @@ kz-osint-sources/
 
 ### Быстрая установка одной командой (даже без Git и без Python)
 
-Если на компьютере вообще нет ни Git, ни Python, скрипт сам скачает архив с GitHub, при необходимости поставит портативный `uv` (без прав администратора), развернет изолированный Python 3.12 + все зависимости в `.venv` и настроит ChatGPT Desktop / Codex, Claude Desktop, Antigravity и Grok.
+Если на компьютере вообще нет ни Git, ни Python, скрипт сам скачает архив с GitHub, при необходимости поставит портативный `uv` (без прав администратора), развернет изолированный Python 3.12 + все зависимости в `.venv` и настроит ChatGPT Desktop / Codex, Claude Desktop, Claude Code, Antigravity и Grok.
 
 **Windows (PowerShell):**
 
@@ -202,7 +202,12 @@ irm https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/FOREQ/kz-osint-sources/main/setup.sh | sh
 ```
 
-Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 24 компактных инструмента) и установит навык `kz-factcheck` в `~/.codex/skills/`.
+Если ранее в ChatGPT Desktop был установлен плагин `KZ OSINT Sources` из маркетплейса, скрипт сам отключит его дубль в `config.toml`, подключит рабочий локальный сервер `kz-osint` через `.venv` (раздел «MCP -> Серверы», 27 компактных инструментов) и установит навык `kz-factcheck` в `~/.codex/skills/`.
+
+**Как обновлять позже (без терминала и без фоновых служб):**
+- **Windows:** дважды кликните `update.bat` в папке `kz-osint-sources` (или повторно выполните команду `irm ... | iex`).
+- **macOS / Linux:** дважды кликните `update.command` (или повторно выполните `curl ... | sh`).
+Обновление сохраняет `.venv`, пропускает повторную загрузку библиотек (если `requirements.txt` не менялся), обновляет модули и `SKILL.md` во всех клиентах за ~5 секунд и не запускает никаких фоновых проверок (безопасно для корпоративных ноутбуков). После обновления перезапустите ИИ-клиент.
 
 ### Установка из клона репозитория
 
@@ -273,7 +278,7 @@ python mcp/selfcheck.py kase nbk # только выбранные источн�
 
 На Windows Python лежит в `.venv\Scripts\python.exe`, в JSON обратную косую черту пишут двойной: `"C:\\Users\\...\\kz-osint-sources\\.venv\\Scripts\\python.exe"`.
 
-Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 152 функции в 24 инструмента, чтобы с запасом уложиться в общий лимит 32 инструментов ChatGPT Desktop / Codex вместе с `node_repl`):
+Codex (`~/.codex/config.toml`; флаг `--compact` группирует все 165 функций в 27 инструментов, чтобы с запасом уложиться в общий лимит 32 инструментов ChatGPT Desktop / Codex вместе с `node_repl`):
 
 ```toml
 [mcp_servers.kz-osint]
