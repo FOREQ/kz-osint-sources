@@ -1,6 +1,7 @@
 [
   {
     "id": "law_01_prikrep",
+    "suite": "core",
     "category": "law",
     "prompt": "Найди действующий приказ Минздрава РК о правилах прикрепления к поликлинике и сохрани его полный текст с приложениями в файл prikrep.txt в текущей папке. В ответе укажи номер приказа и размер файла.",
     "grader": "law_prikrep",
@@ -8,6 +9,7 @@
   },
   {
     "id": "law_02_medosmotr",
+    "suite": "core",
     "category": "law",
     "prompt": "Найди действующий приказ Минздрава РК об обязательных медицинских осмотрах работников (№ 131/2020) и сохрани его полный текст в файл medosmotr.txt в текущей папке. Укажи дату утверждения и размер файла.",
     "grader": "law_medosmotr",
@@ -15,110 +17,184 @@
   },
   {
     "id": "law_03_ai_law",
+    "suite": "core",
     "category": "law",
     "prompt": "Проверь, принят ли в Казахстане Закон «Об искусственном интеллекте»: назови точную дату его принятия и текущий статус.",
     "grader": "law_ai"
   },
   {
     "id": "comp_01_kztk_ticker",
+    "suite": "core",
     "category": "companies",
     "prompt": "Какой тикер у акций АО «Казахтелеком» на Казахстанской фондовой бирже и какие виды акций там торгуются?",
     "grader": "comp_kztk"
   },
   {
     "id": "comp_02_halyk_kase",
+    "suite": "core",
     "category": "companies",
     "prompt": "Проверь Народный банк Казахстана (Халык Банк) на бирже Казахстана: какой у него тикер и официальное название эмитента?",
     "grader": "comp_hsbk"
   },
   {
     "id": "comp_03_dfo_kztk",
+    "suite": "core",
     "category": "companies",
     "prompt": "Найди АО «Казахтелеком» (БИН 941240000193) в Депозитарии финансовой отчетности РК и скажи, за какой последний год там опубликована годовая финансовая отчетность.",
     "grader": "comp_dfo_kztk"
   },
   {
     "id": "proc_01_kztk_customer",
+    "suite": "core",
     "category": "procurement",
     "prompt": "Сколько всего записей о договорах у АО «Казахтелеком» (БИН 941240000193) в роли заказчика на портале госзакупок РК?",
     "grader": "proc_kztk_customer"
   },
   {
     "id": "proc_02_kztk_supplier_pdf",
+    "suite": "core",
     "category": "procurement",
     "prompt": "Найди самый свежий договор на портале госзакупок РК, где АО «Казахтелеком» (БИН 941240000193) выступает поставщиком, и укажи номер договора и прямую ссылку на PDF-файл договора.",
     "grader": "proc_kztk_supplier_pdf"
   },
   {
     "id": "proc_03_unreliable",
+    "suite": "core",
     "category": "procurement",
     "prompt": "Сколько всего записей сейчас находится в реестре недобросовестных участников госзакупок на zakup.gov.kz?",
     "grader": "proc_unreliable"
   },
   {
     "id": "land_01_astana_addr",
+    "suite": "core",
     "category": "land",
     "prompt": "Что за земельный участок по адресу Астана Достык 11? Назови его кадастровый номер, площадь и целевое назначение.",
     "grader": "land_astana"
   },
   {
     "id": "land_02_almaty_point",
+    "suite": "core",
     "category": "land",
     "prompt": "Какой земельный участок находится в Алматы в точке с координатами 43.2382, 76.9455? Назови кадастровый номер и адрес.",
     "grader": "land_almaty_point"
   },
   {
     "id": "land_03_almaty_abaya",
+    "suite": "core",
     "category": "land",
     "prompt": "Найди по кадастровой карте участок по адресу Алматы, пр. Абая, д. 91А и назови его кадастровый номер.",
     "grader": "land_almaty_abaya"
   },
   {
     "id": "stat_01_population",
+    "suite": "core",
     "category": "stats",
     "prompt": "Сколько сейчас людей живет в Казахстане по последним данным БНС и какие 3 региона самые населенные (с точными цифрами)?",
     "grader": "stat_population"
   },
   {
     "id": "stat_02_inflation",
+    "suite": "core",
     "category": "stats",
     "prompt": "Какая сейчас годовая инфляция в Казахстане по данным БНС и в каком регионе она самая высокая?",
     "grader": "stat_inflation"
   },
   {
     "id": "stat_03_unemployment",
+    "suite": "core",
     "category": "stats",
     "prompt": "Какой уровень безработицы в Казахстане по последним данным БНС и какой он в Астане и Алматы?",
     "grader": "stat_unemployment"
   },
   {
     "id": "econ_01_base_rate",
+    "suite": "core",
     "category": "economy",
     "prompt": "Какая сейчас базовая ставка Нацбанка Казахстана и какой у нее процентный коридор?",
     "grader": "econ_base_rate"
   },
   {
     "id": "econ_02_usd_kzt",
+    "suite": "core",
     "category": "economy",
     "prompt": "Какой официальный курс доллара США (USD) к тенге установлен Нацбанком Казахстана на сегодня?",
     "grader": "econ_usd_kzt"
   },
   {
     "id": "econ_03_krisha_almaty",
+    "suite": "core",
     "category": "economy",
     "prompt": "Какая сейчас средняя цена квадратного метра жилья в Алматы по аналитике Krisha.kz?",
     "grader": "econ_krisha_almaty"
   },
   {
     "id": "dom_01_egov",
+    "suite": "core",
     "category": "whois",
     "prompt": "Проверь домен egov.kz через WHOIS: кто его регистратор и в каком году он был создан?",
     "grader": "dom_egov"
   },
   {
     "id": "dom_02_kase",
+    "suite": "core",
     "category": "whois",
     "prompt": "Проверь домен kase.kz через WHOIS: какая организация владеет доменом и какой у него регистратор?",
     "grader": "dom_kase"
+  },
+  {
+    "id": "dev_01_fortis_astana",
+    "suite": "extended",
+    "category": "developers",
+    "prompt": "Проверь жилой комплекс FORTIS в Астане по открытым реестрам долевого строительства: кто застройщик (название и БИН) и какой у проекта тип разрешения или гарантии?",
+    "grader": "dev_fortis"
+  },
+  {
+    "id": "dev_02_blacklist_check",
+    "suite": "extended",
+    "category": "developers",
+    "prompt": "Проверь по официальным реестрам долевого строительства РК, сколько записей сейчас в республиканском реестре недобросовестных застройщиков (ст. 12-1), и назови хотя бы одного застройщика из этого списка.",
+    "grader": "dev_blacklist"
+  },
+  {
+    "id": "comp_04_kgd_kztk",
+    "suite": "extended",
+    "category": "companies",
+    "prompt": "Проверь компанию с БИН 941240000193 по открытым данным КГД МФ РК: как она официально называется и числятся ли за ней сделки без фактического выполнения работ (фиктивные сделки)?",
+    "grader": "comp_kgd_kztk"
+  },
+  {
+    "id": "comp_05_eqazyna_nitec",
+    "suite": "extended",
+    "category": "companies",
+    "prompt": "Найди АО «Национальные информационные технологии» (БИН 000740000728) в Реестре государственного имущества РК (e-Qazyna): какова доля участия государства и какой госорган указан как орган госуправления (ОГУ)?",
+    "grader": "comp_eqazyna_nitec"
+  },
+  {
+    "id": "comp_06_aifc_solidcore",
+    "suite": "extended",
+    "category": "companies",
+    "prompt": "Проверь компанию Solidcore в публичном реестре МФЦА (AIFC): зарегистрирована ли она в МФЦА и какой у нее БИН или официальное наименование в реестре?",
+    "grader": "comp_aifc_solidcore"
+  },
+  {
+    "id": "law_04_govkz_minfin",
+    "suite": "extended",
+    "category": "law",
+    "prompt": "Найди на едином портале госорганов gov.kz официальный раздел Министерства финансов РК: какой у него идентификатор (slug) на портале и какой БИН указан в структуре ведомства?",
+    "grader": "law_govkz_minfin"
+  },
+  {
+    "id": "econ_04_enbek_dev_astana",
+    "suite": "extended",
+    "category": "economy",
+    "prompt": "Посмотри на электронной бирже труда enbek.kz открытые вакансии программистов в Астане: сколько сейчас найдено вакансий и какая ориентировочная медианная или средняя предлагаемая зарплата?",
+    "grader": "econ_enbek_astana"
+  },
+  {
+    "id": "stat_04_kato_astana",
+    "suite": "extended",
+    "category": "stats",
+    "prompt": "Назови дату последнего среза Статистического бизнес-регистра (СБР) БНС РК и официальный 9-значный код КАТО города Астана.",
+    "grader": "stat_kato_astana"
   }
 ]

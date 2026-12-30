@@ -33,10 +33,10 @@ def _step(title: str) -> None:
 def check_py_compile() -> None:
     _step("1. py_compile")
     files: list[Path] = []
-    for folder in ("mcp", "sources", "scripts", "tests"):
+    for folder in ("mcp", "sources", "scripts", "tests", "benchmarks"):
         base = ROOT / folder
         if base.exists():
-            files.extend(sorted(base.rglob("*.py")))
+            files.extend(sorted(p for p in base.rglob("*.py") if "runs" not in p.parts))
     for path in files:
         py_compile.compile(str(path), doraise=True)
     print(f"OK: скомпилировано {len(files)} файлов Python.")

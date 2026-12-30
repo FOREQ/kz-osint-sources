@@ -337,6 +337,7 @@ class PrivacyAndStyleInvariantTests(unittest.TestCase):
             + list((ROOT / "scripts").glob("*.py"))
             + list((ROOT / "sources").rglob("*.py"))
             + list((ROOT / "tests").glob("*.py"))
+            + list((ROOT / "benchmarks").glob("*.py"))
             + list((ROOT / ".github" / "workflows").glob("*.yml"))
         )
         for path in targets:
@@ -357,6 +358,11 @@ class PrivacyAndStyleInvariantTests(unittest.TestCase):
             + list((ROOT / "sources").rglob("*.py"))
             + list((ROOT / "sources").rglob("*.md"))
             + list((ROOT / "tests").glob("*.py"))
+            + [
+                ROOT / "benchmarks" / "kz_osint_bench.py",
+                ROOT / "benchmarks" / "tasks.json",
+                ROOT / "benchmarks" / "README.md",
+            ]
             + list((ROOT / ".github" / "workflows").glob("*.yml"))
         )
         violations: list[str] = []
