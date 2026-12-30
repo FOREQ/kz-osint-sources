@@ -3,10 +3,11 @@
 Запуск (stdio):
     python mcp/server.py              запустить сервер (все 152 инструмента)
     python mcp/server.py --compact    компактный режим (24 инструмента по темам, с запасом под лимит 28/32)
-    python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, экономия ~98% токенов)
+    python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, ленивая загрузка)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
     python mcp/server.py --minimal --list
+    python mcp/server.py --doctor     диагностика окружения, ключей, индекса НПА и бюджетов
 
 Каждая функция из sources/<папка>/<модуль>.py становится инструментом
 с именем <префикс>_<функция>, например kase_find_issuer или zakup_search_lots.
@@ -16,35 +17,36 @@
 и как починить модуль через браузер. Подробный порядок в AGENTS.md.
 
 Переменные окружения:
-    DATA_EGOV_API_KEY   ключ API data.egov.kz (для query_dataset, find_company, get_mapping)
-    KGD_PORTAL_TOKEN    токен API КГД (для kgd_find_taxpayer)
-    KGD_PORTAL_HOST     адрес портала КГД, если отличается от https://kgd.gov.kz
-    KZ_OSINT_TIMEOUT    предел времени одного вызова, секунды (по умолчанию 120)
-    KZ_OSINT_MAX_CHARS  предел длины ответа, символы (по умолчанию 60000)
+    DATA_EGOV_API_KEY       ключ API data.egov.kz (для query_dataset, find_company, get_mapping)
+    KGD_PORTAL_TOKEN        токен API КГД (для kgd_find_taxpayer)
+    KGD_PORTAL_HOST         адрес портала КГД, если отличается от https://kgd.gov.kz
+    KZ_OSINT_TIMEOUT        предел времени одного вызова, секунды (по умолчанию 120)
+    KZ_OSINT_MAX_CHARS      предел длины ответа, символы (по умолчанию 60000)
+    KZ_OSINT_CACHE_TTL      TTL кэша read-only ответов в секундах (по умолчанию 120, 0 = выкл.)
+    KZ_OSINT_RETRIES        число повторов при 502/503/504 и разрыве соединения (по умолчанию 1)
+    KZ_OSINT_DEBUG          если 1/true, писать JSON-метрики вызовов в stderr
 """
 from __future__ import annotations
 
+import collections
 import collections.abc
+import difflib
 import functools
 import importlib
 import inspect
 import json
 import os
+import re
 import sys
+import threading
+import time
+import types
 import typing
+import weakref
 from pathlib import Path
 
 import anyio
 import anyio.to_thread
-
-# На Windows и macOS часть .kz сайтов отдает цепочку сертификатов, которой нет в certifi.
-# truststore подключает системное хранилище сертификатов; без пакета просто идем дальше.
-try:
-    import truststore
-
-    truststore.inject_into_ssl()
-except Exception:  # noqa: BLE001
-    pass
 
 try:  # SDK 2.x
     from mcp.server.mcpserver import MCPServer as _Server
@@ -53,10 +55,41 @@ except ImportError:  # SDK 1.x
     from mcp.server.fastmcp import FastMCP as _Server
     from mcp.server.fastmcp.exceptions import ToolError as _ToolError
 
+try:
+    from mcp.types import ToolAnnotations as _ToolAnnotations
+except Exception:  # noqa: BLE001
+    _ToolAnnotations = None
+
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES_DIR = ROOT / "sources"
 TIMEOUT = float(os.environ.get("KZ_OSINT_TIMEOUT", "120"))
 MAX_CHARS = int(os.environ.get("KZ_OSINT_MAX_CHARS", "60000"))
+CACHE_TTL = float(os.environ.get("KZ_OSINT_CACHE_TTL", "120"))
+CACHE_MAX_ITEMS = 256
+RETRY_COUNT = max(0, int(os.environ.get("KZ_OSINT_RETRIES", "1")))
+RETRY_BACKOFF = float(os.environ.get("KZ_OSINT_RETRY_BACKOFF", "0.8"))
+
+# Ленивая инициализация truststore: на Windows/macOS экономит ~340 мс при старте
+# (--list, --minimal и оффлайн-вызовы не платят за чтение системного хранилища сертификатов).
+_TRUSTSTORE_LOCK = threading.Lock()
+_TRUSTSTORE_STATE: bool | None = None
+
+
+def _ensure_truststore() -> bool:
+    global _TRUSTSTORE_STATE
+    if _TRUSTSTORE_STATE is not None:
+        return _TRUSTSTORE_STATE
+    with _TRUSTSTORE_LOCK:
+        if _TRUSTSTORE_STATE is not None:
+            return _TRUSTSTORE_STATE
+        try:
+            import truststore  # noqa: PLC0415
+
+            truststore.inject_into_ssl()
+            _TRUSTSTORE_STATE = True
+        except Exception:  # noqa: BLE001
+            _TRUSTSTORE_STATE = False
+        return _TRUSTSTORE_STATE
 
 # Параметры, которые не показываем агенту: ключи берутся из окружения,
 # сетевой таймаут задает сам сервер, GraphQL-запрос PS.kz зашит в модуль.
@@ -362,7 +395,165 @@ def explain_error(exc: BaseException, src: Source, tool: str, func: str) -> str:
     return (head + f"Что случилось: {name}: {text}\n" + repair)
 
 
-# --------------------------------------------------------------------------- обертки
+# --------------------------------------------------------------------------- обертки, кэш, ретраи, аннотации
+
+# Инструменты, которые могут писать файлы на диск или создавать серверные задачи (не read-only).
+WRITE_TOOLS: frozenset[str] = frozenset({
+    "dfo_download_file",
+    "zakup_read_document",
+    "zan_get_npa_full_text",
+    "adilet_get_doc",
+    "new_taldau_export_xlsx",
+    "ai_taldau_create_report",
+    "ai_taldau_download_report",
+    "stat_download_file",
+})
+
+# Чисто локальные инструменты без сетевых запросов (openWorldHint=False).
+OFFLINE_TOOLS: frozenset[str] = frozenset({
+    "zan_find_npa",
+    "zan_index_info",
+    "adilet_url",
+    "adilet_parse_number",
+    "qamqor_organ_name",
+    "qamqor_find_organ",
+    "egkn_wms_map_url",
+    "krisha_search_url",
+    "krisha_parse_search_html",
+    "elicense_find_licenses",
+    "hoster_whois",
+    "stat_jur_get_company",
+})
+
+_NON_IDEMPOTENT_TOOLS: frozenset[str] = frozenset({
+    "dfo_download_file",
+    "new_taldau_export_xlsx",
+    "ai_taldau_create_report",
+    "ai_taldau_download_report",
+    "stat_download_file",
+})
+
+
+class _InflightCall:
+    __slots__ = ("event", "result")
+
+    def __init__(self) -> None:
+        self.event = anyio.Event()
+        self.result: str | None = None
+
+
+_CACHE_LOCK = threading.Lock()
+_RESULT_CACHE: collections.OrderedDict[tuple[str, str], tuple[float, str]] = collections.OrderedDict()
+_INFLIGHT_BY_LOOP: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _loop_inflight() -> dict[tuple[str, str], _InflightCall] | None:
+    """Возвращает словарь in-flight вызовов, изолированный в пределах текущего event loop."""
+    try:
+        import asyncio  # noqa: PLC0415
+
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    with _CACHE_LOCK:
+        bucket = _INFLIGHT_BY_LOOP.get(loop)
+        if bucket is None:
+            bucket = {}
+            _INFLIGHT_BY_LOOP[loop] = bucket
+        return bucket
+
+
+def clear_cache() -> None:
+    """Очищает in-memory TTL-кэш ответов инструментов."""
+    with _CACHE_LOCK:
+        _RESULT_CACHE.clear()
+
+
+def _is_write_call(tool: str, kwargs: dict[str, typing.Any]) -> bool:
+    if tool in _NON_IDEMPOTENT_TOOLS:
+        return True
+    if kwargs.get("save_to") or kwargs.get("folder"):
+        return True
+    return False
+
+
+def _is_cacheable(tool: str, kwargs: dict[str, typing.Any]) -> bool:
+    if CACHE_TTL <= 0 or tool in BROWSER_ONLY_TOOLS or _is_write_call(tool, kwargs):
+        return False
+    return True
+
+
+def _cache_key(tool: str, kwargs: dict[str, typing.Any]) -> tuple[str, str]:
+    return (tool, json.dumps(kwargs, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":")))
+
+
+def _cache_get(key: tuple[str, str]) -> str | None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _RESULT_CACHE.get(key)
+        if entry is None:
+            return None
+        ts, val = entry
+        if (now - ts) > CACHE_TTL:
+            _RESULT_CACHE.pop(key, None)
+            return None
+        _RESULT_CACHE.move_to_end(key)
+        return val
+
+
+def _cache_put(key: tuple[str, str], val: str) -> None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        _RESULT_CACHE[key] = (now, val)
+        _RESULT_CACHE.move_to_end(key)
+        while len(_RESULT_CACHE) > CACHE_MAX_ITEMS:
+            _RESULT_CACHE.popitem(last=False)
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    try:
+        import requests  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        return False
+    if isinstance(exc, requests.exceptions.HTTPError):
+        code = exc.response.status_code if exc.response is not None else None
+        return code in (502, 503, 504)
+    if isinstance(exc, requests.exceptions.ConnectionError) and not isinstance(exc, requests.exceptions.SSLError):
+        return True
+    return False
+
+
+def _debug_log(tool: str, ms: float, cache_hit: bool = False, retries: int = 0,
+               chars: int = 0, error: str = "") -> None:
+    if os.environ.get("KZ_OSINT_DEBUG", "").strip().lower() not in ("1", "true", "yes"):
+        return
+    rec: dict[str, typing.Any] = {
+        "tool": tool,
+        "ms": round(ms, 1),
+        "cache_hit": cache_hit,
+        "retries": retries,
+        "chars": chars,
+    }
+    if error:
+        rec["error"] = error
+    try:
+        sys.stderr.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _trim_doc(text: str, limit: int = 140) -> str:
+    """Обрезает краткое описание по границе слова без обрыва слова посередине."""
+    s = " ".join((text or "").split())
+    if len(s) <= limit:
+        return s
+    cut = s[: max(1, limit - 3)]
+    sp = cut.rfind(" ")
+    if sp >= limit // 2:
+        cut = cut[:sp]
+    return cut.rstrip(" ,;:-") + "..."
+
 
 def _clean_annotation(tp):
     """Iterable[x] -> list[x]: так агенту проще передавать списки."""
@@ -370,24 +561,94 @@ def _clean_annotation(tp):
     if origin in (collections.abc.Iterable, typing.Iterable):
         args = typing.get_args(tp)
         return list[args[0]] if args else list
-    if origin in (typing.Union, getattr(__import__("types"), "UnionType", None)):
+    if origin in (typing.Union, types.UnionType):
         args = tuple(_clean_annotation(a) for a in typing.get_args(tp))
         return typing.Union[args]
     return tp
+
+
+def _compact_json(obj: typing.Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def _truncate_list_json(items: list, limit: int) -> str | None:
+    """Структурно усекает список в валидный JSON в пределах limit символов (минимум 1 элемент)."""
+    total = len(items)
+    if total == 0:
+        return None
+    lo, hi = 1, total
+    best: str | None = None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        payload = {
+            "items": items[:mid],
+            "_truncated": True,
+            "_shown": mid,
+            "_total": total,
+            "_hint": "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.",
+        }
+        cand = _compact_json(payload)
+        if len(cand) <= limit:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _truncate_dict_json(data: dict, limit: int) -> str | None:
+    """Если внутри словаря есть крупный список, усекает его, сохраняя валидный JSON (минимум 1 элемент)."""
+    list_keys = [
+        (len(_compact_json(v)), k)
+        for k, v in data.items()
+        if isinstance(v, list) and len(v) > 1
+    ]
+    if not list_keys:
+        return None
+    _, target_key = max(list_keys)
+    orig_list = data[target_key]
+    total = len(orig_list)
+    lo, hi = 1, total
+    best: str | None = None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        clone = dict(data)
+        clone[target_key] = orig_list[:mid]
+        clone["_truncated"] = True
+        clone["_truncated_field"] = target_key
+        clone["_shown"] = mid
+        clone["_total"] = total
+        cand = _compact_json(clone)
+        if len(cand) <= limit:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def _to_text(result) -> str:
     if isinstance(result, str):
         text = result
     else:
-        text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
+        text = _compact_json(result)
     if len(text) > MAX_CHARS:
+        if isinstance(result, list):
+            structured = _truncate_list_json(result, MAX_CHARS)
+            if structured is not None:
+                return structured
+        elif isinstance(result, dict):
+            structured = _truncate_dict_json(result, MAX_CHARS)
+            if structured is not None:
+                return structured
         text = (text[:MAX_CHARS] + f"\n\n[Ответ обрезан: показано {MAX_CHARS} из {len(text)} символов. "
                 "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.]")
     return text
 
 
-async def _run_blocking(fn, kwargs):
+async def _run_blocking(fn, kwargs, offline: bool = False):
+    if not offline:
+        _ensure_truststore()
     call = functools.partial(fn, **kwargs)
     with anyio.fail_after(TIMEOUT):
         try:
@@ -396,7 +657,22 @@ async def _run_blocking(fn, kwargs):
             return await anyio.to_thread.run_sync(call, cancellable=True)
 
 
-def make_tool(src: Source, func_name: str, fn):
+def _make_annotations(title: str, read_only: bool, open_world: bool):
+    if _ToolAnnotations is None:
+        return None
+    try:
+        return _ToolAnnotations(
+            title=title,
+            readOnlyHint=read_only,
+            destructiveHint=False,
+            idempotentHint=read_only,
+            openWorldHint=open_world,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def make_tool(src: Source, func_name: str, fn, include_note: bool = True):
     tool = TOOL_NAMES.get((src.module, func_name), f"{src.prefix}_{func_name}")
     hints = typing.get_type_hints(fn)
     sig = inspect.signature(fn)
@@ -416,23 +692,80 @@ def make_tool(src: Source, func_name: str, fn):
         params.append(inspect.Parameter(var_kw, inspect.Parameter.KEYWORD_ONLY,
                                         default=None, annotation=typing.Optional[dict]))
     new_sig = inspect.Signature(params, return_annotation=str)
+    is_offline = tool in OFFLINE_TOOLS
 
     async def wrapper(**kwargs):
+        started = time.perf_counter()
         extra = kwargs.pop(var_kw, None) if var_kw else None
         if extra:
             kwargs.update(extra)
+
+        cacheable = _is_cacheable(tool, kwargs)
+        ckey = _cache_key(tool, kwargs) if cacheable else None
+        inflight = _loop_inflight() if ckey is not None else None
+        entry: _InflightCall | None = None
+
+        if ckey is not None:
+            while True:
+                cached = _cache_get(ckey)
+                if cached is not None:
+                    _debug_log(tool, (time.perf_counter() - started) * 1000.0, cache_hit=True, chars=len(cached))
+                    return cached
+                if inflight is None:
+                    break
+                existing = inflight.get(ckey)
+                if existing is not None:
+                    await existing.event.wait()
+                    if existing.result is not None:
+                        _debug_log(tool, (time.perf_counter() - started) * 1000.0, cache_hit=True, chars=len(existing.result))
+                        return existing.result
+                    # Leader завершился ошибкой/отменой/пусто: повторяем цикл, чтобы ровно один стал новым leader.
+                    continue
+                entry = _InflightCall()
+                inflight[ckey] = entry
+                break
+
+        retries_used = 0
+        max_attempts = 1 + (0 if (_is_write_call(tool, kwargs) or is_offline) else RETRY_COUNT)
         try:
-            result = await _run_blocking(fn, kwargs)
-        except TimeoutError as exc:
-            raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
-        except Exception as exc:  # noqa: BLE001
-            raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
-        text = _to_text(result)
-        if result is None or result == {} or result == [] or result == "":
-            text += "\n\n" + EMPTY_RESULT
-        if tool in BROWSER_ONLY_TOOLS:
-            text += "\n\nЭтот сайт работает только через браузер. " + BROWSER_CHECK
-        return text
+            result = None
+            for attempt in range(max_attempts):
+                try:
+                    result = await _run_blocking(fn, kwargs, offline=is_offline)
+                    break
+                except TimeoutError as exc:
+                    _debug_log(tool, (time.perf_counter() - started) * 1000.0, retries=retries_used, error="TimeoutError")
+                    raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
+                except Exception as exc:  # noqa: BLE001
+                    if attempt + 1 < max_attempts and _is_transient_error(exc):
+                        retries_used += 1
+                        await anyio.sleep(RETRY_BACKOFF * (attempt + 1))
+                        continue
+                    _debug_log(
+                        tool,
+                        (time.perf_counter() - started) * 1000.0,
+                        retries=retries_used,
+                        error=type(exc).__name__,
+                    )
+                    raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
+
+            text = _to_text(result)
+            is_empty = result is None or result == {} or result == [] or result == ""
+            if is_empty:
+                text += "\n\n" + EMPTY_RESULT
+            if tool in BROWSER_ONLY_TOOLS:
+                text += "\n\nЭтот сайт работает только через браузер. " + BROWSER_CHECK
+            if ckey is not None and not is_empty:
+                _cache_put(ckey, text)
+                if entry is not None:
+                    entry.result = text
+            _debug_log(tool, (time.perf_counter() - started) * 1000.0, retries=retries_used, chars=len(text))
+            return text
+        finally:
+            if ckey is not None and inflight is not None and entry is not None:
+                if inflight.get(ckey) is entry:
+                    inflight.pop(ckey, None)
+                entry.event.set()
 
     wrapper.__name__ = tool
     wrapper.__qualname__ = tool
@@ -441,7 +774,7 @@ def make_tool(src: Source, func_name: str, fn):
 
     doc = inspect.getdoc(fn) or ""
     parts = [f"Источник: {src.title} ({src.site})."]
-    if src.note:
+    if include_note and src.note:
         parts.append(src.note)
     if doc:
         parts.append(doc)
@@ -451,18 +784,29 @@ def make_tool(src: Source, func_name: str, fn):
     return tool, wrapper, description
 
 
-def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    tools = []
+def _ensure_source_paths() -> None:
     for folder in sorted({s.folder for s in SOURCES}):
         path = str(SOURCES_DIR / folder)
         if path not in sys.path:
             sys.path.append(path)
+
+
+def _load_source_tools(src: Source, dedup_notes: bool = True) -> list[tuple[str, typing.Callable, str, Source]]:
+    _ensure_source_paths()
+    module = importlib.import_module(src.module)
+    out = []
+    for idx, func_name in enumerate(src.functions):
+        fn = getattr(module, func_name)
+        tool, wrapper, description = make_tool(src, func_name, fn, include_note=(idx == 0 or not dedup_notes))
+        out.append((tool, wrapper, description, src))
+    return out
+
+
+def load_tools() -> list[tuple[str, typing.Callable, str, Source]]:
+    tools = []
+    _ensure_source_paths()
     for src in SOURCES:
-        module = importlib.import_module(src.module)
-        for func_name in src.functions:
-            fn = getattr(module, func_name)
-            tool, wrapper, description = make_tool(src, func_name, fn)
-            tools.append((tool, wrapper, description, src))
+        tools.extend(_load_source_tools(src, dedup_notes=True))
     return tools
 
 
@@ -489,6 +833,92 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "title_contains": ("query", "q"),
 }
 
+_INT_STR_RE = re.compile(r"^[+-]?\d+$")
+_BOOL_TRUE = {"true", "1", "yes", "y", "да", "on"}
+_BOOL_FALSE = {"false", "0", "no", "n", "нет", "off"}
+
+
+def _unwrap_union_types(ann: typing.Any) -> list[typing.Any]:
+    origin = typing.get_origin(ann)
+    if origin in (typing.Union, types.UnionType):
+        return [a for a in typing.get_args(ann) if a is not type(None)]
+    if ann in (inspect.Parameter.empty, typing.Any, None):
+        return []
+    return [ann]
+
+
+def _coerce_value(val: typing.Any, ann: typing.Any) -> typing.Any:
+    """Мягкое приведение типов для параметров из словаря params в --compact и --minimal.
+    Если str допустим в аннотации (например int | str), строки не приводятся, чтобы не терять ведущие нули."""
+    if val is None:
+        return None
+    targets = _unwrap_union_types(ann)
+    if not targets:
+        return val
+    # Если передана JSON-строка списка и list допустим (например list[str] | str), разбираем список.
+    if isinstance(val, str):
+        s_strip = val.strip()
+        if s_strip.startswith("["):
+            list_target = next((t for t in targets if typing.get_origin(t) is list or t is list), None)
+            if list_target is not None:
+                try:
+                    parsed = json.loads(s_strip)
+                    if isinstance(parsed, list):
+                        elem_args = typing.get_args(list_target)
+                        elem_t = elem_args[0] if elem_args else typing.Any
+                        return [_coerce_value(x, elem_t) for x in parsed]
+                except json.JSONDecodeError:
+                    pass
+    # Если передана строка и str разрешен аннотацией (например bin_number или object_id: int | str) - оставляем как есть
+    if isinstance(val, str) and str in targets:
+        return val
+
+    for t in targets:
+        origin = typing.get_origin(t)
+        if t is bool:
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, str):
+                low = val.strip().lower()
+                if low in _BOOL_TRUE:
+                    return True
+                if low in _BOOL_FALSE:
+                    return False
+        elif t is int:
+            if isinstance(val, int) and not isinstance(val, bool):
+                return val
+            if isinstance(val, str) and _INT_STR_RE.match(val.strip()):
+                return int(val.strip())
+        elif t is float:
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+            if isinstance(val, str):
+                s = val.strip().replace(",", ".")
+                try:
+                    return float(s)
+                except ValueError:
+                    pass
+        elif t is str:
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return str(val)
+        elif origin is list or t is list:
+            elem_args = typing.get_args(t)
+            elem_t = elem_args[0] if elem_args else typing.Any
+            if isinstance(val, list):
+                return [_coerce_value(x, elem_t) for x in val]
+            if isinstance(val, str):
+                s = val.strip()
+                if s.startswith("["):
+                    try:
+                        parsed = json.loads(s)
+                        if isinstance(parsed, list):
+                            return [_coerce_value(x, elem_t) for x in parsed]
+                    except json.JSONDecodeError:
+                        pass
+                return [_coerce_value(s, elem_t)]
+            return [_coerce_value(val, elem_t)]
+    return val
+
 
 def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typing.Any]) -> dict[str, typing.Any]:
     sig = inspect.signature(wrapper)
@@ -505,6 +935,9 @@ def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typ
         extra = sorted(k for k in out if k not in sig_params)
         if extra:
             raise TypeError(f"неизвестные параметры: {', '.join(extra)}")
+    for name, param in sig.parameters.items():
+        if name in out:
+            out[name] = _coerce_value(out[name], param.annotation)
     return out
 
 
@@ -546,6 +979,10 @@ def _short_action_name(tool_name: str, src_prefix: str, group: str) -> str:
     return tool_name
 
 
+def _tool_name_for(src: Source, func_name: str) -> str:
+    return TOOL_NAMES.get((src.module, func_name), f"{src.prefix}_{func_name}")
+
+
 def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
     """Группирует все 152 функции в 24 инструмента по темам и источникам.
     Укладывается с запасом в общий лимит 32 MCP-инструментов ChatGPT Desktop / Codex
@@ -579,7 +1016,7 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
                 seen_notes.add(src.note)
                 notes.append(src.note)
             doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
-            lines.append(f"- {key}{sig_str}: {doc_first[:140]}")
+            lines.append(f"- {key}{sig_str}: {_trim_doc(doc_first, 140)}")
 
         action_literal = typing.Literal.__getitem__(tuple(action_order))
 
@@ -588,9 +1025,11 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
                 raw_action = str(action or "").strip()
                 resolved = aliases.get(raw_action.lower())
                 if not resolved:
+                    close = difflib.get_close_matches(raw_action.lower(), list(aliases.keys()), n=3, cutoff=0.5)
+                    hint = f" Возможно, вы имели в виду: {', '.join(close)}." if close else ""
                     allowed = ", ".join(order)
                     raise ToolFailure(
-                        f"Неизвестное действие {raw_action!r} для источника {grp}. "
+                        f"Неизвестное действие {raw_action!r} для источника {grp}.{hint} "
                         f"Доступные действия: {allowed}."
                     )
                 _full_name, fn_wrapper, sig_str = amap[resolved]
@@ -600,6 +1039,11 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
                         parsed = json.loads(params)
                         if isinstance(parsed, dict):
                             call_args = parsed
+                        else:
+                            raise ToolFailure(
+                                f"Аргумент params должен быть JSON-объектом, получено {type(parsed).__name__}. "
+                                f"Сигнатура {grp}(action={resolved!r}): {sig_str}"
+                            )
                     except json.JSONDecodeError as exc:
                         raise ToolFailure(
                             f"Аргумент params должен быть JSON-объектом: {exc}. "
@@ -649,66 +1093,88 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 
 def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    """Сверхлегкий режим из 2 инструментов (kz_catalog + kz_call) для экономии контекста (~350 токенов).
-    Дает полный доступ ко всем 24 тематическим группам и 152 функциям по требованию."""
-    all_tools = load_tools()
-    by_full: dict[str, tuple[typing.Callable, str, Source]] = {}
+    """Сверхлегкий режим из 2 инструментов (kz_catalog + kz_call) с ленивой загрузкой модулей.
+    При старте не импортирует модули sources/* (экономит ~500 мс и RAM), загружая нужный источник по требованию."""
+    # Метаданные строятся мгновенно из SOURCES без импорта модулей
+    by_full_meta: dict[str, tuple[Source, str]] = {}
     by_alias: dict[str, str] = {}
-    by_group: dict[str, list[tuple[str, str, typing.Callable, str, Source]]] = {}
+    by_group_meta: dict[str, list[tuple[str, str, Source, str]]] = {}
+    loaded_cache: dict[str, tuple[typing.Callable, str, Source]] = {}
+    loaded_sources: set[str] = set()
 
-    for full_name, wrapper, description, src in all_tools:
+    for src in SOURCES:
         group = _compact_group(src.prefix)
-        short_action = _short_action_name(full_name, src.prefix, group)
-        by_full[full_name] = (wrapper, description, src)
-        by_alias[full_name.lower()] = full_name
-        by_alias[f"{group}.{short_action}".lower()] = full_name
-        by_alias[f"{group}/{short_action}".lower()] = full_name
-        by_alias[f"{group}:{short_action}".lower()] = full_name
-        by_alias[f"{group} {short_action}".lower()] = full_name
-        by_group.setdefault(group, []).append((short_action, full_name, wrapper, description, src))
+        for func_name in src.functions:
+            full_name = _tool_name_for(src, func_name)
+            short_action = _short_action_name(full_name, src.prefix, group)
+            by_full_meta[full_name] = (src, func_name)
+            by_alias[full_name.lower()] = full_name
+            by_alias[f"{group}.{short_action}".lower()] = full_name
+            by_alias[f"{group}/{short_action}".lower()] = full_name
+            by_alias[f"{group}:{short_action}".lower()] = full_name
+            by_alias[f"{group} {short_action}".lower()] = full_name
+            by_group_meta.setdefault(group, []).append((short_action, full_name, src, func_name))
+
+    def _ensure_source_loaded(src: Source) -> None:
+        if src.prefix in loaded_sources:
+            return
+        for tool_name, wrapper, description, s in _load_source_tools(src, dedup_notes=True):
+            loaded_cache[tool_name] = (wrapper, description, s)
+        loaded_sources.add(src.prefix)
+
+    def _get_loaded_tool(full_name: str) -> tuple[typing.Callable, str, Source]:
+        if full_name not in loaded_cache:
+            src, _fn = by_full_meta[full_name]
+            _ensure_source_loaded(src)
+        return loaded_cache[full_name]
 
     async def kz_catalog(source: str = "") -> str:
         key = (source or "").strip().lower()
         if not key:
             lines = ["Доступные источники kz-osint (передайте имя источника в source для списка аргументов):"]
-            for grp, entries in by_group.items():
-                title = entries[0][4].title
-                acts = ", ".join(f"{grp}_{a}" if f"{grp}_{a}" in by_full else fn for a, fn, *_ in entries)
+            for grp, entries in by_group_meta.items():
+                title = entries[0][2].title
+                acts = ", ".join(f"{grp}_{a}" if f"{grp}_{a}" in by_full_meta else fn for a, fn, *_ in entries)
                 lines.append(f"- {grp} ({title}): {acts}")
             return "\n".join(lines)
-        if key in by_group:
-            entries = by_group[key]
-            src0 = entries[0][4]
+        if key in by_group_meta:
+            entries = by_group_meta[key]
+            src0 = entries[0][2]
             lines = [f"Источник: {src0.title} ({src0.site})"]
             seen_notes: set[str] = set()
-            for _a, full_name, wrapper, description, src in entries:
+            for _a, _full_name, src, _fn in entries:
+                _ensure_source_loaded(src)
                 if src.note and src.note not in seen_notes:
                     seen_notes.add(src.note)
                     lines.append(f"Примечание: {src.note}")
             lines.append("Инструменты для kz_call(tool=..., params={...}):")
-            for _a, full_name, wrapper, description, _src in entries:
+            for _a, full_name, _src, _fn in entries:
+                wrapper, description, _s = _get_loaded_tool(full_name)
                 sig_str = _format_sig(wrapper)
                 doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
-                lines.append(f"- {full_name}{sig_str}: {doc_first[:140]}")
+                lines.append(f"- {full_name}{sig_str}: {_trim_doc(doc_first, 140)}")
             return "\n".join(lines)
-        # Поиск по подстроке в имени источника или инструмента
-        matches = [
-            f"- {fn}{_format_sig(w)}"
-            for fn, (w, _d, _s) in by_full.items()
-            if key in fn.lower()
-        ]
-        if matches:
-            return "Найденные инструменты:\n" + "\n".join(matches[:25])
-        return f"Источник {source!r} не найден. Доступны: {', '.join(by_group.keys())}."
+        matched_names = [fn for fn in by_full_meta if key in fn.lower()][:25]
+        if matched_names:
+            lines = ["Найденные инструменты:"]
+            for fn in matched_names:
+                w, _d, _s = _get_loaded_tool(fn)
+                lines.append(f"- {fn}{_format_sig(w)}")
+            return "\n".join(lines)
+        close_groups = difflib.get_close_matches(key, list(by_group_meta.keys()), n=3, cutoff=0.5)
+        hint = f" Возможно: {', '.join(close_groups)}." if close_groups else ""
+        return f"Источник {source!r} не найден.{hint} Доступны: {', '.join(by_group_meta.keys())}."
 
     async def kz_call(tool: str, params: dict[str, typing.Any] | None = None) -> str:
         raw_name = str(tool or "").strip()
         resolved = by_alias.get(raw_name.lower())
         if not resolved:
-            close = [fn for fn in by_full if raw_name.lower() in fn.lower()][:10]
+            substr = [fn for fn in by_full_meta if raw_name.lower() in fn.lower()][:6]
+            fuzzy = difflib.get_close_matches(raw_name.lower(), list(by_full_meta.keys()), n=5, cutoff=0.5)
+            close = list(dict.fromkeys(substr + fuzzy))[:8]
             hint = f" Похожие: {', '.join(close)}." if close else " Вызовите kz_catalog() для списка."
             raise ToolFailure(f"Неизвестный инструмент {raw_name!r}.{hint}")
-        fn_wrapper, _desc, _src = by_full[resolved]
+        fn_wrapper, _desc, _src = _get_loaded_tool(resolved)
         sig_str = _format_sig(fn_wrapper)
         call_args: dict[str, typing.Any] = {}
         if isinstance(params, str) and params.strip():
@@ -716,6 +1182,8 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
                 parsed = json.loads(params)
                 if isinstance(parsed, dict):
                     call_args = parsed
+                else:
+                    raise ToolFailure(f"params должен быть JSON-объектом, получено {type(parsed).__name__}. Сигнатура {resolved}{sig_str}")
             except json.JSONDecodeError as exc:
                 raise ToolFailure(f"params должен быть JSON-объектом: {exc}. Сигнатура {resolved}{sig_str}") from None
         elif isinstance(params, dict):
@@ -787,6 +1255,15 @@ INSTRUCTIONS = (
 )
 
 
+def _group_has_write_tools(group: str) -> bool:
+    for src in SOURCES:
+        if _compact_group(src.prefix) == group:
+            for fn_name in src.functions:
+                if _tool_name_for(src, fn_name) in WRITE_TOOLS:
+                    return True
+    return False
+
+
 def build_server(compact: bool = False, minimal: bool = False):
     server = _Server(name="kz-osint-sources", instructions=INSTRUCTIONS)
     add_params = inspect.signature(server.add_tool).parameters
@@ -796,16 +1273,87 @@ def build_server(compact: bool = False, minimal: bool = False):
         tools = load_compact_tools()
     else:
         tools = load_tools()
-    for tool, wrapper, description, _src in tools:
-        kwargs = {"name": tool, "description": description}
+    for tool, wrapper, description, src in tools:
+        kwargs: dict[str, typing.Any] = {"name": tool, "description": description}
         if "structured_output" in add_params:
             kwargs["structured_output"] = False
+        if "annotations" in add_params:
+            if minimal:
+                if tool == "kz_catalog":
+                    ann = _make_annotations("Каталог источников kz-osint", read_only=True, open_world=False)
+                else:
+                    ann = _make_annotations("Вызов инструмента kz-osint", read_only=False, open_world=True)
+            elif compact:
+                ann = _make_annotations(src.title, read_only=not _group_has_write_tools(tool), open_world=True)
+            else:
+                ann = _make_annotations(
+                    f"{src.title}: {tool}",
+                    read_only=tool not in WRITE_TOOLS,
+                    open_world=tool not in OFFLINE_TOOLS,
+                )
+            if ann is not None:
+                kwargs["annotations"] = ann
         server.add_tool(wrapper, **kwargs)
     return server
 
 
+def run_doctor() -> dict[str, typing.Any]:
+    """Самодиагностика MCP-сервера без сетевых запросов."""
+    t0 = time.perf_counter()
+    minimal_tools = load_minimal_tools()
+    t_min = (time.perf_counter() - t0) * 1000.0
+    t1 = time.perf_counter()
+    full_tools = load_tools()
+    compact_tools = load_compact_tools()
+    t_full = (time.perf_counter() - t1) * 1000.0
+    trust_ok = _ensure_truststore()
+
+    zan_meta_path = SOURCES_DIR / "law" / "data" / "zan_npa_index.meta.json"
+    zan_gz_path = SOURCES_DIR / "law" / "data" / "zan_npa_index.csv.gz"
+    zan_meta = json.loads(zan_meta_path.read_text(encoding="utf-8")) if zan_meta_path.exists() else None
+
+    try:
+        import importlib.metadata as _im  # noqa: PLC0415
+
+        mcp_ver = _im.version("mcp")
+    except Exception:  # noqa: BLE001
+        mcp_ver = "unknown"
+
+    return {
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "mcp_sdk": mcp_ver,
+        "truststore_active": trust_ok,
+        "env": {
+            "DATA_EGOV_API_KEY_set": bool(os.environ.get("DATA_EGOV_API_KEY", "").strip()),
+            "KGD_PORTAL_TOKEN_set": bool(os.environ.get("KGD_PORTAL_TOKEN", "").strip()),
+            "KZ_OSINT_TIMEOUT": TIMEOUT,
+            "KZ_OSINT_MAX_CHARS": MAX_CHARS,
+            "KZ_OSINT_CACHE_TTL": CACHE_TTL,
+            "KZ_OSINT_RETRIES": RETRY_COUNT,
+        },
+        "zan_index": {
+            "exists": zan_gz_path.exists(),
+            "size_kb": round(zan_gz_path.stat().st_size / 1024, 1) if zan_gz_path.exists() else 0.0,
+            "meta": zan_meta,
+        },
+        "modes": {
+            "full": {"tools": len(full_tools), "desc_chars": sum(len(t[2]) for t in full_tools), "load_ms": round(t_full, 1)},
+            "compact": {"tools": len(compact_tools), "desc_chars": sum(len(t[2]) for t in compact_tools)},
+            "minimal": {"tools": len(minimal_tools), "desc_chars": sum(len(t[2]) for t in minimal_tools), "load_ms": round(t_min, 1)},
+        },
+        "sources_count": len(SOURCES),
+        "read_only_compact_groups": sum(1 for g, *_ in compact_tools if not _group_has_write_tools(g)),
+    }
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    if "--doctor" in argv:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        print(json.dumps(run_doctor(), ensure_ascii=False, indent=2))
+        return
     minimal = "--minimal" in argv or os.environ.get("KZ_OSINT_MINIMAL", "").strip() in ("1", "true", "yes")
     compact = (not minimal) and (
         "--compact" in argv or os.environ.get("KZ_OSINT_COMPACT", "").strip() in ("1", "true", "yes")

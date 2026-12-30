@@ -29,6 +29,7 @@ import gzip
 import io
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -113,20 +114,58 @@ def build_index(limit: int = 500, pause: float = 0.3, verbose: bool = True) -> d
             "in_index": len(rows),
             "intl": sum(r["intl"] for r in rows)}
     META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    global _cache
-    _cache = None
+    with _CACHE_LOCK:
+        global _cache, _prepared, _prepared_source
+        _cache = None
+        _prepared = None
+        _prepared_source = None
     return meta
 
 
+_CACHE_LOCK = threading.Lock()
 _cache: list[dict] | None = None
+_prepared_source: list[dict] | None = None
+# Предвычисленный индекс: (row, title_low, req_low, hay_low, types_set, is_intl)
+_prepared: list[tuple[dict, str, str, str, frozenset[str], bool]] | None = None
 
 
 def _load() -> list[dict]:
-    global _cache
-    if _cache is None:
-        with gzip.open(INDEX_PATH, "rt", encoding="utf-8-sig", newline="") as f:
-            _cache = list(csv.DictReader(f, delimiter=";"))
-    return _cache
+    global _cache, _prepared, _prepared_source
+    rows = _cache
+    if rows is not None:
+        return rows
+    with _CACHE_LOCK:
+        if _cache is None:
+            with gzip.open(INDEX_PATH, "rt", encoding="utf-8-sig", newline="") as f:
+                _cache = list(csv.DictReader(f, delimiter=";"))
+            _prepared = None
+            _prepared_source = None
+        return _cache
+
+
+def _load_prepared() -> list[tuple[dict, str, str, str, frozenset[str], bool]]:
+    global _prepared, _prepared_source
+    rows = _load()
+    local_prep = _prepared
+    if local_prep is not None and _prepared_source is rows:
+        return local_prep
+    with _CACHE_LOCK:
+        if _prepared is None or _prepared_source is not rows:
+            out: list[tuple[dict, str, str, str, frozenset[str], bool]] = []
+            for r in rows:
+                t_low = r["title"].lower()
+                req_low = r["requisites"].lower()
+                out.append((
+                    r,
+                    t_low,
+                    req_low,
+                    t_low + " " + req_low,
+                    frozenset(r["types"].split(",")),
+                    r["intl"] == "1",
+                ))
+            _prepared = out
+            _prepared_source = rows
+        return _prepared
 
 
 def index_info() -> dict:
@@ -203,25 +242,26 @@ def find_npa(query: str, act_types: list[str] | str | None = None,
     else:
         want = set(act_types or [])
 
-    filtered = []
-    for r in _load():
-        if not include_intl and r["intl"] == "1":
-            continue
-        if want and not want & set(r["types"].split(",")):
-            continue
-        if date_from and r["date"] < date_from:
-            continue
-        if date_to and r["date"] > date_to:
-            continue
-        filtered.append(r)
+    prepared = _load_prepared()
+    if include_intl and not want and not date_from and not date_to:
+        filtered = prepared
+    else:
+        filtered = [
+            item for item in prepared
+            if (include_intl or not item[5])
+            and (not want or bool(want & item[4]))
+            and (not date_from or item[0]["date"] >= date_from)
+            and (not date_to or item[0]["date"] <= date_to)
+        ]
 
     # 1. Точное совпадение всех слов (как раньше)
-    exact = []
-    for r in filtered:
-        hay = (r["title"] + " " + r["requisites"]).lower()
-        if all(w in hay for w in words):
-            exact.append(r)
-    if exact or not words:
+    if not words:
+        exact = [item[0] for item in filtered]
+        exact.sort(key=lambda r: r["date"], reverse=True)
+        return exact[:limit]
+
+    exact = [item[0] for item in filtered if all(w in item[3] for w in words)]
+    if exact:
         exact.sort(key=lambda r: r["date"], reverse=True)
         return exact[:limit]
 
@@ -244,10 +284,7 @@ def find_npa(query: str, act_types: list[str] | str | None = None,
 
     scored: list[tuple[int, str, dict]] = []
     min_hits = 1 if len(stems) <= 2 else 2
-    for r in filtered:
-        title_low = r["title"].lower()
-        req_low = r["requisites"].lower()
-        hay = title_low + " " + req_low
+    for r, title_low, req_low, _hay, _types, _intl in filtered:
         hits = 0
         score = 0
         for st in stems:
@@ -260,8 +297,7 @@ def find_npa(query: str, act_types: list[str] | str | None = None,
         if hits >= min_hits:
             scored.append((score, r["date"], r))
     if not scored and min_hits > 1:
-        for r in filtered:
-            title_low = r["title"].lower()
+        for r, title_low, _req_low, _hay, _types, _intl in filtered:
             hits = sum(1 for st in stems if st in title_low)
             if hits >= 1:
                 scored.append((hits * 4, r["date"], r))

@@ -25,7 +25,6 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-import openpyxl
 import requests
 
 BASE = "https://kgd.gov.kz/services/isnaportal/open-api"
@@ -283,6 +282,8 @@ def _load_registry_index(category: str, tax_org_code: str) -> dict[str, list[dic
             raise
     if r is None and last_exc is not None:
         raise last_exc
+
+    import openpyxl  # noqa: PLC0415
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)

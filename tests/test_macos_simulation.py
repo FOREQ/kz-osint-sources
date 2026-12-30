@@ -152,6 +152,7 @@ class MacOSSimulationTests(unittest.TestCase):
             self.assertNotIn("~", kz_entry["command"])
             self.assertNotIn("\\", kz_entry["command"])
             self.assertTrue(kz_entry["args"][0].endswith("/mcp/server.py"))
+            self.assertEqual(kz_entry["args"][-1], "--compact")
             self.assertNotIn("\\", kz_entry["args"][0])
 
             # 2. Проверяем Antigravity
@@ -160,6 +161,7 @@ class MacOSSimulationTests(unittest.TestCase):
             ag_data = json.loads(ag_bytes.decode("utf-8"))
             self.assertIn("keep-me", ag_data["mcpServers"])
             self.assertIn("kz-osint", ag_data["mcpServers"])
+            self.assertEqual(ag_data["mcpServers"]["kz-osint"]["args"][-1], "--compact")
 
             # 3. Проверяем Codex TOML (валидный TOML, без дублей после 2 запусков)
             codex_bytes = codex_cfg.read_bytes()
@@ -175,6 +177,7 @@ class MacOSSimulationTests(unittest.TestCase):
             grok_data = tomllib.loads(grok_cfg.read_text(encoding="utf-8"))
             self.assertEqual(grok_data.get("model"), "grok-4")
             self.assertIn("kz-osint", grok_data["mcp_servers"])
+            self.assertEqual(grok_data["mcp_servers"]["kz-osint"]["args"][-1], "--compact")
             grok_skill = fake_home / ".grok" / "skills" / "kz-factcheck" / "SKILL.md"
             self.assertTrue(grok_skill.exists(), "Навык kz-factcheck должен копироваться для Grok")
 

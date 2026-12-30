@@ -81,7 +81,7 @@ def detect_installed_clients(home: Path, os_name: str) -> list[str]:
     return found
 
 
-def update_json_config(path: Path, python_cmd: str, server_path: str, dry_run: bool) -> str:
+def update_json_config(path: Path, python_cmd: str, server_args: list[str], dry_run: bool) -> str:
     data: dict = {}
     if path.exists():
         raw = path.read_text(encoding="utf-8-sig").strip()
@@ -94,7 +94,7 @@ def update_json_config(path: Path, python_cmd: str, server_path: str, dry_run: b
         raise ValueError(f"Поле mcpServers в {path} не является объектом")
     servers["kz-osint"] = {
         "command": python_cmd,
-        "args": [server_path],
+        "args": server_args,
     }
     rendered = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     if not dry_run:
@@ -218,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", dest="python_cmd", default="", help="Путь к интерпретатору Python")
     parser.add_argument("--clients", default="auto",
                         help="auto, all или список через запятую: claude,antigravity,codex,grok")
+    parser.add_argument("--mode", choices=("compact", "full", "minimal"), default="compact",
+                        help="Режим MCP-сервера для клиентов (по умолчанию compact: 24 инструмента)")
     parser.add_argument("--dry-run", action="store_true", help="Показать изменения без записи файлов")
     args = parser.parse_args(argv)
 
@@ -246,26 +248,28 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = client_targets(home, os_name)
     prefix = "[dry-run] " if args.dry_run else ""
+    server_args = [server_path] if args.mode == "full" else [server_path, f"--{args.mode}"]
     for name in selected:
         cfg = targets[name]
         if name in ("claude", "antigravity"):
-            out = update_json_config(cfg, python_cmd, server_path, args.dry_run)
+            out = update_json_config(cfg, python_cmd, server_args, args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")
         elif name == "codex":
             # Всегда подключаем рабочий [mcp_servers.kz-osint] в config.toml с точным путем к .venv
-            # и --compact (26 инструментов по источникам = доступ ко всем 114 функциям).
+            # и --compact (24 инструмента по источникам = доступ ко всем 152 функциям).
             # В кэше плагина маркетплейса абсолютные пути не допускаются, поэтому восстанавливаем его
             # при необходимости и отключаем дубль плагина в config.toml.
+            codex_args = [server_path, "--minimal"] if args.mode == "minimal" else [server_path, "--compact"]
             restore_codex_marketplace_plugins(home, args.dry_run)
             if disable_codex_marketplace_plugin(cfg, args.dry_run):
                 print(f"{prefix}OK codex dedup  -> отключен дубль плагина kz-osint@kz-osint-sources в {cfg}")
-            out = update_toml_config(cfg, python_cmd, [server_path, "--compact"], args.dry_run)
+            out = update_toml_config(cfg, python_cmd, codex_args, args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")
             sk = install_skill(repo_root, home / ".codex" / "skills", args.dry_run)
             if sk:
                 print(f"{prefix}OK codex skill  -> {sk}")
         else:
-            out = update_toml_config(cfg, python_cmd, [server_path], args.dry_run)
+            out = update_toml_config(cfg, python_cmd, server_args, args.dry_run)
             print(f"{prefix}OK {name:12s} -> {out}")
             sk = install_skill(repo_root, home / ".grok" / "skills", args.dry_run)
             if sk:
