@@ -11,7 +11,7 @@
 - Единый строительный портал (https://gateway.qportal.kz/api/main/ProjectRegistry/) -
   30 700+ проектов комплексной госэкспертизы (включая частные ЖК), № заключений и ТЭП.
 - Экопортал (https://ecoportal.kz/Rubric/PublicService/Index) - реестр ЗОНД/скрининга/ОВОС по регионам.
-- Официальные черные списки ЖК акиматов Алматы и Шымкента через gov.kz.
+- Официальные черные списки ЖК акиматов Астаны, Алматы и Шымкента через gov.kz.
 - Сквозной аудит audit_developer объединяет перечисленные реестры с ЕГКН (целевое назначение земли),
   открытыми эндпоинтами КГД (БИН и фиктивные сделки), РНУ госзакупок, вакансиями enbek.kz,
   медианой цен Krisha и возрастом домена WHOIS.
@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import datetime as dt
 import html as html_lib
 import re
 import sys
@@ -102,9 +103,47 @@ _ECOPORTAL_KINDS: dict[str, str] = {
 }
 
 _AKIMAT_BLACKLIST_NEWS: dict[str, tuple[str, str]] = {
-    "алматы": ("1033578", "2025-07-12"),
+    "астана": ("610160", "2023-08-29"),
+    "алматы": ("1033811", "2025-07-14"),
     "шымкент": ("884013", "2024-11-15"),
 }
+
+_AKIMAT_CITY_ALIASES: dict[str, str] = {
+    "астана": "астана",
+    "нур-султан": "астана",
+    "astana": "астана",
+    "алматы": "алматы",
+    "almaty": "алматы",
+    "шымкент": "шымкент",
+    "shymkent": "шымкент",
+}
+
+_GASK_AGENCIES: dict[str, tuple[str, ...]] = {
+    "астана": ("astana",),
+    "нур-султан": ("astana",),
+    "astana": ("astana",),
+    "алматы": ("almaty-ugask", "almaty"),
+    "almaty": ("almaty-ugask", "almaty"),
+    "шымкент": ("shymkent",),
+    "shymkent": ("shymkent",),
+}
+
+_GASK_RISK_KEYWORDS: tuple[str, ...] = (
+    "снос", "демонтаж", "незаконн", "самовольн", "приостановлен", "приостановк",
+    "обманут", "не имеют права", "не имеющих права",
+    "черный спис", "черного спис", "черном спис", "черных спис",
+    "штраф", "мошенничеств", "долгостро", "проблемн", "нарушен",
+    "отзыв лиценз", "отозван", "не рекоменду", "нерекоменду",
+)
+
+_KGD_CRITICAL_CATEGORIES: frozenset[str] = frozenset({
+    "BANKRUPT", "PSEUDO_ENTERPRISE", "INACTIVE", "ABSENT_ADDRESS",
+    "REGISTRATION_INVALID", "REREGISTRATION_INVALID",
+})
+
+_AIFC_INACTIVE_STATUSES: tuple[str, ...] = (
+    "dissolved", "struck", "liquidat", "suspend", "revok", "cancel", "terminated", "inactive", "ликвид",
+)
 
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL = 1800.0
@@ -434,7 +473,9 @@ def _fetch_akimat_blacklist_lines(city_key: str) -> tuple[str, list[str]]:
     lines: list[str] = []
     for raw_line in text.splitlines():
         line = " ".join(raw_line.split())
-        if re.match(r"^\d+[\.\)]\s+", line) or any(tok in line for tok in ("ЖК ", "МЖК ", "КД ", "МЖД ", "ТК ")):
+        if re.match(r"^\d+[\.\)]\s+", line) or any(
+            tok in line for tok in ("ЖК ", "МЖК ", "КД ", "МЖД ", "ТК ", "ТОО ", "ЖСК ")
+        ):
             lines.append(line)
     res = (pub_date, lines)
     return _cache_set(cache_key, res)
@@ -445,7 +486,7 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
     1) Республиканский реестр недобросовестных застройщиков ст. 12-1 (бан на 3 года, homeportal.kz),
     2) Список незаконных / проблемных ЖК без разрешений (homeportal.kz),
     3) Объекты со статусом 'Гарантийный случай' (khc.kz),
-    4) Официальные черные списки проблемных ЖК акиматов Алматы и Шымкента (gov.kz)."""
+    4) Официальные черные списки проблемных ЖК акиматов Астаны, Алматы и Шымкента (gov.kz)."""
     q = str(query or "").strip()
     q_low = _norm(q)
     target_bin = _clean_bin(bin_number) or _clean_bin(q)
@@ -585,19 +626,21 @@ def check_blacklists(query: str = "", bin_number: str = "", region: str = "") ->
         except Exception as exc:
             khc_error = str(exc)[:200]
 
-    # 4. Черные списки акиматов на gov.kz (Алматы, Шымкент)
+    # 4. Черные списки акиматов на gov.kz (Астана, Алматы, Шымкент)
     akimat_matches: list[dict] = []
-    akimat_error = ""
+    akimat_errors: list[str] = []
     if q_low and q_low != target_bin:
-        try:
-            check_cities = [k for k in _AKIMAT_BLACKLIST_NEWS if not reg_low or k in reg_low]
-            for ckey in check_cities:
+        mapped_city = next((ck for alias, ck in _AKIMAT_CITY_ALIASES.items() if alias in reg_low), None) if reg_low else None
+        check_cities = [mapped_city] if mapped_city else list(_AKIMAT_BLACKLIST_NEWS)
+        for ckey in check_cities:
+            try:
                 pub_date, lines = _fetch_akimat_blacklist_lines(ckey)
                 for ln in lines:
                     if _text_matches(q, ln):
                         akimat_matches.append({"city": ckey, "list_date": pub_date, "entry": ln})
-        except Exception as exc:
-            akimat_error = str(exc)[:200]
+            except Exception as exc:
+                akimat_errors.append(f"{ckey}: {str(exc)[:100]}")
+    akimat_error = "; ".join(akimat_errors)[:200]
 
     total_hits = len(bl_matches) + len(illegal_matches) + len(warranty_cases) + len(akimat_matches)
     out: dict[str, Any] = {
@@ -793,8 +836,13 @@ def _kgd_quick_check(bin_val: str) -> dict:
         r = requests.get(f"{KGD_OPEN_API}/knp-taxpayer", params={"taxpayerCode": bin_val}, headers=HEADERS, timeout=15)
         if r.status_code == 200 and isinstance(r.json(), list) and r.json():
             rec = r.json()[0]
+            tp = str(rec.get("type") or "").upper()
+            if tp and tp not in ("UL", "UL_NR", "JURIDICAL"):
+                out["taxpayer_found"] = False
+                out["note"] = "Номер относится не к юридическому лицу; сведения о частных лицах не выводятся."
+                return out
             out["taxpayer_found"] = True
-            out["type"] = rec.get("type")
+            out["type"] = tp or "UL"
             out["name"] = _ru_text(rec.get("name"))
         else:
             out["taxpayer_found"] = False
@@ -960,20 +1008,388 @@ def _check_domain_age(domain: str) -> dict | None:
     return {"domain": dom, "note": "RDAP проверен только для доменов .kz"}
 
 
+def _analyze_bin_profile(bin_val: str, role: str = "") -> dict | None:
+    """Офлайн-разбор 12-значного БИН юрлица РК: год/месяц регистрации (YYMM), возраст, тип и филиальность."""
+    b = _clean_bin(bin_val)
+    if not b:
+        return None
+    yy = int(b[0:2])
+    mm = int(b[2:4])
+    kind_digit = b[4]
+    branch_digit = b[5]
+    if kind_digit not in ("4", "5", "6"):
+        return {
+            "bin": b,
+            "role": role,
+            "is_legal_entity": False,
+            "note": "Формат номера не соответствует БИН юридического лица РК (5-я цифра не 4/5/6).",
+        }
+    if not (1 <= mm <= 12):
+        return {
+            "bin": b,
+            "role": role,
+            "is_legal_entity": False,
+            "note": f"Некорректный месяц регистрации в БИН: {mm:02d}.",
+        }
+    today = dt.date.today()
+    cur_yy = today.year % 100
+    full_year = (2000 + yy) if yy <= cur_yy else (1900 + yy)
+    age_months = max(0, (today.year - full_year) * 12 + (today.month - mm))
+    entity_types = {"4": "Юрлицо-резидент РК", "5": "Юрлицо-нерезидент", "6": "ИП(С)"}
+    branch_types = {"0": "Головная организация", "1": "Филиал", "2": "Представительство", "3": "Иное"}
+    return {
+        "bin": b,
+        "role": role,
+        "is_legal_entity": True,
+        "registration_ym": f"{full_year:04d}-{mm:02d}",
+        "age_months": age_months,
+        "entity_type": entity_types.get(kind_digit, "Неизвестно"),
+        "branch_type": branch_types.get(branch_digit, "Иное"),
+        "is_young_spv": age_months < 12,
+        "is_branch": branch_digit in ("1", "2"),
+    }
+
+
+def _check_kgd_unreliable(bins: list[str], region: str) -> dict | None:
+    clean_bins = list(dict.fromkeys(_clean_bin(b) for b in bins if _clean_bin(b)))
+    if not clean_bins:
+        return None
+    comp_dir = str(_SOURCES_ROOT / "companies")
+    if comp_dir not in sys.path:
+        sys.path.append(comp_dir)
+    import kgd  # type: ignore  # noqa: PLC0415
+
+    results: list[dict] = []
+    for b in clean_bins[:2]:
+        try:
+            results.append(kgd.check_unreliable(b, region=region or "Астана"))
+        except Exception as exc:
+            results.append({"bin": b, "error": str(exc)[:180]})
+    return {
+        "checked_bins": clean_bins[:2],
+        "region": region or "Астана",
+        "any_unreliable": any(bool(r.get("is_unreliable")) for r in results if isinstance(r, dict)),
+        "companies": results,
+    }
+
+
+def _safe_year_int(val: Any) -> int | None:
+    try:
+        yr = int(str(val).strip())
+        return yr if 1990 <= yr <= 2100 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _check_dfo_financials(bins: list[str]) -> dict | None:
+    clean_bins = list(dict.fromkeys(_clean_bin(b) for b in bins if _clean_bin(b)))
+    if not clean_bins:
+        return None
+    comp_dir = str(_SOURCES_ROOT / "companies")
+    if comp_dir not in sys.path:
+        sys.path.append(comp_dir)
+    import dfo_opi  # type: ignore  # noqa: PLC0415
+
+    found: list[dict] = []
+    errors: dict[str, str] = {}
+    for b in clean_bins[:2]:
+        try:
+            raw = dfo_opi.get_financials(b)
+        except Exception as exc:
+            msg = str(exc)[:160]
+            if "не найдена" not in msg.lower() and "404" not in msg:
+                errors[b] = msg
+            continue
+        if not isinstance(raw, dict):
+            continue
+        fin_rows = raw.get("fin") if isinstance(raw.get("fin"), list) else []
+        valid_years = [
+            (yr_i, x) for x in fin_rows
+            if isinstance(x, dict) and (yr_i := _safe_year_int(x.get("year"))) is not None
+        ]
+        valid_years.sort(key=lambda pair: pair[0])
+        latest = valid_years[-1][1] if valid_years else None
+        latest_yr = valid_years[-1][0] if valid_years else None
+        found.append({
+            "bin": b,
+            "name": raw.get("name") or raw.get("orgName"),
+            "oked": raw.get("oked") or raw.get("okedName"),
+            "years_count": len(valid_years),
+            "latest_year": latest_yr,
+            "revenue_kzt_k": latest.get("revenue") if latest else None,
+            "net_profit_kzt_k": latest.get("net") if latest else None,
+            "assets_kzt_k": latest.get("assets") if latest else None,
+            "debt_kzt_k": latest.get("debt") if latest else None,
+            "equity_kzt_k": latest.get("equity") if latest else None,
+            "taxes_kzt_k": latest.get("taxes") if latest else None,
+            "employees": latest.get("employees") if latest else None,
+            "url": raw.get("url"),
+        })
+    out: dict[str, Any] = {"checked_bins": clean_bins[:2], "found_count": len(found), "companies": found}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def _check_govkz_gask_mentions(query: str, developer_name: str, city: str) -> dict | None:
+    raw_candidates = [query, developer_name]
+    terms: list[str] = []
+    for raw in raw_candidates:
+        s = str(raw or "").strip()
+        if not s or _clean_bin(s) == s:
+            continue
+        cleaned = _clean_search_query(s)
+        if len(cleaned) >= 4 and cleaned not in terms:
+            terms.append(cleaned)
+    if not terms:
+        return None
+    law_dir = str(_SOURCES_ROOT / "law")
+    if law_dir not in sys.path:
+        sys.path.append(law_dir)
+    import gov_kz  # type: ignore  # noqa: PLC0415
+
+    reg_low = _norm(city)
+    agencies: tuple[str, ...] = ()
+    for k, slugs in _GASK_AGENCIES.items():
+        if k in reg_low:
+            agencies = slugs
+            break
+    if not agencies:
+        agencies = ("astana", "almaty-ugask")
+
+    matches: list[dict] = []
+    seen_ids: set[str] = set()
+    errors: list[str] = []
+    for slug in agencies[:2]:
+        for term in terms[:2]:
+            try:
+                res = gov_kz.search_news(agency=slug, query=term, limit=6)
+                items = res.get("items") if isinstance(res, dict) else (res if isinstance(res, list) else [])
+            except Exception as exc:
+                errors.append(f"{slug}({term}): {str(exc)[:100]}")
+                continue
+            for it in items or []:
+                if not isinstance(it, dict):
+                    continue
+                nid = str(it.get("id") or "")
+                title = str(it.get("title") or "").strip()
+                snippet = str(it.get("short_description") or it.get("description") or "").strip()
+                combined = f"{title} {snippet}"
+                if not _text_matches(term, combined):
+                    continue
+                comb_low = _norm(combined)
+                risk_hits = [kw for kw in _GASK_RISK_KEYWORDS if kw in comb_low]
+                if not risk_hits:
+                    continue
+                if nid and nid in seen_ids:
+                    continue
+                if nid:
+                    seen_ids.add(nid)
+                matches.append({
+                    "agency": slug,
+                    "id": nid,
+                    "date": it.get("created_date") or it.get("date"),
+                    "title": title[:180],
+                    "risk_keywords": risk_hits[:4],
+                    "url": it.get("url") or (f"https://www.gov.kz/memleket/entities/{slug}/press/news/details/{nid}?lang=ru" if nid else None),
+                })
+    out: dict[str, Any] = {"agencies": list(agencies[:2]), "queries": terms[:2], "hits": len(matches), "items": matches[:8]}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def _is_aifc_active(status: Any) -> bool:
+    s = _norm(status)
+    if not s:
+        return True
+    return not any(bad in s for bad in _AIFC_INACTIVE_STATUSES)
+
+
+def _check_corporate_footprint(bins: list[str], developer_name: str = "") -> dict | None:
+    """Корпоративный след застройщика: строгое совпадение по БИН (zakup/eqazyna/AIFC)
+    и поиск по подтвержденному юридическому названию застройщика (KASE/AIFC)."""
+    clean_bins = list(dict.fromkeys(_clean_bin(b) for b in bins if _clean_bin(b)))
+    dev_clean = ""
+    if developer_name and _clean_bin(developer_name) != str(developer_name).strip():
+        cand = _clean_search_query(developer_name)
+        # Для текстового поиска на KASE/МФЦА требуем минимум 2 токена или длинное уникальное имя (>= 6 симв.),
+        # чтобы однословные названия вроде "Астана" не матчили "Эйр Астана".
+        toks = _norm_alnum(cand).split()
+        if len(toks) >= 2 or (len(toks) == 1 and len(toks[0]) >= 6 and toks[0] not in ("астана", "алматы", "шымкент", "казахстан", "строитель", "инвест")):
+            dev_clean = cand
+    if not clean_bins and not dev_clean:
+        return None
+    for folder in ("companies", "procurement"):
+        p = str(_SOURCES_ROOT / folder)
+        if p not in sys.path:
+            sys.path.append(p)
+    import aifc_aix  # type: ignore  # noqa: PLC0415
+    import eqazyna  # type: ignore  # noqa: PLC0415
+    import kase  # type: ignore  # noqa: PLC0415
+    import zakup_gov_kz  # type: ignore  # noqa: PLC0415
+
+    gov_contracts: list[dict] = []
+    state_orgs: list[dict] = []
+    aifc_matches: list[dict] = []
+    kase_matches: list[dict] = []
+    errors: dict[str, str] = {}
+
+    for b in clean_bins[:2]:
+        try:
+            c_res = zakup_gov_kz.search_contracts(organization=b, role="supplier", limit=1)
+            if isinstance(c_res, dict):
+                resolved_org = c_res.get("organization") if isinstance(c_res.get("organization"), dict) else {}
+                resolved_bin = _clean_bin(resolved_org.get("iin_bin") or resolved_org.get("bin"))
+                cnt = int(c_res.get("count") or 0)
+                if cnt > 0 and resolved_bin == b:
+                    gov_contracts.append({"bin": b, "supplier_contracts_count": cnt})
+        except Exception as exc:
+            msg = str(exc)[:140]
+            if "не найдена" not in msg.lower():
+                errors[f"zakup_contracts:{b}"] = msg
+        try:
+            s_res = eqazyna.find_state_org(b, limit=2)
+            for item in (s_res or []):
+                if isinstance(item, dict) and _clean_bin(item.get("bin")) == b:
+                    state_orgs.append({"bin": b, "name": item.get("name"), "status": item.get("status"), "url": item.get("url")})
+        except Exception as exc:
+            errors[f"eqazyna:{b}"] = str(exc)[:140]
+        try:
+            a_res = aifc_aix.find_aifc_company(b, limit=3)
+            for item in (a_res or []):
+                if isinstance(item, dict) and _clean_bin(item.get("bin")) == b:
+                    aifc_matches.append({
+                        "bin": b,
+                        "name": item.get("name"),
+                        "status": item.get("status"),
+                        "active": _is_aifc_active(item.get("status")),
+                        "url": item.get("url"),
+                    })
+        except Exception as exc:
+            errors[f"aifc:{b}"] = str(exc)[:140]
+
+    if dev_clean:
+        try:
+            k_res = kase.find_issuer(dev_clean)
+            for item in (k_res or [])[:3]:
+                if isinstance(item, dict) and _text_matches(dev_clean, item.get("name"), item.get("short_name"), item.get("code")):
+                    kase_matches.append({"code": item.get("code"), "name": item.get("name") or item.get("short_name")})
+        except Exception as exc:
+            errors["kase"] = str(exc)[:140]
+        if not aifc_matches and not clean_bins:
+            try:
+                a_res = aifc_aix.find_aifc_company(dev_clean, limit=3)
+                for item in (a_res or []):
+                    if isinstance(item, dict) and _text_matches(dev_clean, item.get("name")):
+                        aifc_matches.append({
+                            "bin": item.get("bin"),
+                            "name": item.get("name"),
+                            "status": item.get("status"),
+                            "active": _is_aifc_active(item.get("status")),
+                            "url": item.get("url"),
+                        })
+            except Exception as exc:
+                errors["aifc_name"] = str(exc)[:140]
+
+    out: dict[str, Any] = {
+        "gov_contracts_supplier": gov_contracts,
+        "state_participation_eqazyna": state_orgs,
+        "aifc_registry": aifc_matches[:5],
+        "kase_issuers": kase_matches[:5],
+    }
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def _compute_risk_score(
+    in_white: bool,
+    red_flags: list[str],
+    yellow_flags: list[str],
+    green_signals: list[str],
+    has_approved_expertise: bool,
+    has_eco: bool,
+) -> tuple[int, dict[str, Any]]:
+    base = 25 if in_white else (50 if (has_approved_expertise or has_eco) else 65)
+    red_pts = min(60, len(red_flags) * 28)
+    yellow_pts = min(25, len(yellow_flags) * 8)
+    green_pts = -min(25, len(green_signals) * 4)
+    raw = base + red_pts + yellow_pts + green_pts
+    red_floor_applied = bool(red_flags and raw < 70)
+    if red_floor_applied:
+        raw = 70
+    score = max(0, min(100, raw))
+    return score, {
+        "base": base,
+        "red_flags_penalty": red_pts,
+        "yellow_flags_penalty": yellow_pts,
+        "green_signals_bonus": green_pts,
+        "red_floor_applied": red_floor_applied,
+    }
+
+
+def _classify_probe_status(val: Any) -> str:
+    """Честно классифицирует результат проверки для checks_summary: skipped | error | partial | ok."""
+    if val is None:
+        return "skipped"
+    if isinstance(val, dict):
+        if val.get("error"):
+            return "error"
+        # Проверка для _kgd_quick_check
+        if "taxpayer_error" in val or "false_deals_error" in val:
+            if "taxpayer_error" in val and "false_deals_error" in val:
+                return "error"
+            return "partial"
+        # Проверка для списков companies (например kgd / kgd_unreliable)
+        comps = val.get("companies")
+        if isinstance(comps, list) and comps:
+            statuses = [_classify_probe_status(c) for c in comps]
+            if all(s == "error" for s in statuses):
+                return "error"
+            if any(s in ("error", "partial") for s in statuses):
+                return "partial"
+        errs = val.get("errors")
+        if errs:
+            # Проверяем, есть ли хоть какие-то успешные данные рядом с errors
+            has_ok_data = bool(
+                val.get("checked_categories")
+                or val.get("found_count")
+                or val.get("hits")
+                or val.get("gov_contracts_supplier")
+                or val.get("state_participation_eqazyna")
+                or val.get("aifc_registry")
+                or val.get("kase_issuers")
+                or val.get("republic_blacklist_art12_1")
+                or val.get("homeportal_illegal_objects")
+                or val.get("khc_warranty_cases")
+                or val.get("akimat_blacklists_govkz")
+            )
+            if isinstance(errs, dict) and "checked_categories" in val and not val.get("checked_categories"):
+                return "error"
+            if isinstance(errs, dict) and "blacklist" in errs and "illegal" in errs and not has_ok_data:
+                return "error"
+            return "partial" if has_ok_data or ("total_hits" in val) else "error"
+    return "ok"
+
+
 def audit_developer(query: str = "", bin_number: str = "", address: str = "",
                     city: str = "Астана", price_per_m2: int | None = None,
-                    domain: str = "") -> dict:
-    """Сквозной OSINT-аудит застройщика и ЖК за 1 вызов (светофор рисков).
+                    domain: str = "", include_kgd_registries: bool = True) -> dict:
+    """Сквозной OSINT-аудит застройщика и ЖК за 1 вызов (светофор рисков + риск-скор 0..100).
     query: название ЖК или застройщика (префиксы 'ЖК'/'ТОО' и кавычки очищаются автоматически).
     bin_number: 12-значный БИН (опционально, если известен).
     address: реальный уличный адрес с улицей/домом, если известен (не дублируйте сюда название ЖК).
     city: город/регион (по умолчанию 'Астана').
     price_per_m2: предлагаемая цена за 1 м2 в тенге (опционально, для сверки с медианой Krisha).
     domain: сайт ЖК/застройщика (опционально, для проверки возраста домена .kz).
-    Объединяет: белый реестр и темпы СМР homeportal.kz, 4 черных списка (ст. 12-1, незаконные ЖК,
-    гарантийные случаи КЖК, акиматы gov.kz), госэкспертизу ПСД qportal.kz, ОВОС ecoportal.kz,
-    открытые проверки КГД (БИН, фиктивные сделки), землю ЕГКН, РНУ госзакупок, вакансии enbek.kz,
-    отклонение цены от медианы Krisha и возраст домена .kz."""
+    include_kgd_registries: проверять ли 5 открытых реестров неблагонадежных КГД (банкроты, бездействующие,
+    лжепредприятия, налоговые долги, отсутствие по адресу; кэшируются на диске на 24 часа).
+    Объединяет: белый реестр и темпы СМР homeportal.kz (плюс проверку участников стройки и совпадения
+    технадзора), 4 черных списка (ст. 12-1, незаконные ЖК, гарантийные случаи КЖК, акиматы Астаны/Алматы/Шымкента),
+    мониторинг новостей ГАСК на gov.kz, госэкспертизу ПСД qportal.kz, ОВОС ecoportal.kz, офлайн-профиль БИН
+    (возраст компании и филиальность), КГД (БИН, фиктивные сделки, 5 реестров неблагонадежных), финотчетность ДФО,
+    землю ЕГКН, РНУ и госконтракты zakup.gov.kz, KASE, МФЦА, e-Qazyna, вакансии enbek.kz, Krisha и WHOIS .kz."""
     q = str(query or "").strip()
     target_bin = _clean_bin(bin_number) or _clean_bin(q)
     if not q and not target_bin and not address:
@@ -1034,21 +1450,32 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
     hp_details: list[dict] = []
     cadastrals_from_hp: list[str] = []
     coords_from_hp: list[tuple[Any, Any]] = []
-    all_bins: list[str] = [target_bin] if target_bin else []
+    company_bins: list[str] = []
+    supervision_bins: list[str] = []
+    participant_roles: dict[str, str] = {}
     developer_name_found = ""
+    effective_city = city
     hp_items = (hp_search.get("items") or []) if isinstance(hp_search, dict) else []
     first_item = hp_items[0] if hp_items else None
     if hp_items:
         developer_name_found = first_item.get("developer_name") or first_item.get("authorized_name") or ""
+        if first_item.get("region"):
+            effective_city = str(first_item["region"])
+        # Приоритет БИН: сначала застройщик и SPV главного объекта, затем остальные очереди
         for it in hp_items[:5]:
-            for b_cand in (it.get("authorized_bin"), it.get("developer_bin")):
+            for role_key, b_cand in (("developer", it.get("developer_bin")), ("authorized_spv", it.get("authorized_bin"))):
                 b_clean = _clean_bin(b_cand)
-                if b_clean and b_clean not in all_bins:
-                    all_bins.append(b_clean)
+                if b_clean:
+                    if b_clean not in company_bins:
+                        company_bins.append(b_clean)
+                    participant_roles.setdefault(b_clean, role_key)
             if it.get("latitude") and it.get("longitude"):
                 coords_from_hp.append((it.get("latitude"), it.get("longitude")))
-        if not target_bin and all_bins:
-            target_bin = all_bins[0]
+        if target_bin and target_bin not in company_bins:
+            company_bins.insert(0, target_bin)
+            participant_roles.setdefault(target_bin, "target")
+        elif not target_bin and company_bins:
+            target_bin = company_bins[0]
         green_signals.append(
             f"Найден в белом реестре homeportal.kz: {first_item['name']} ({first_item['authority']}, "
             f"всего объектов/очередей по запросу: {hp_search['total']})."
@@ -1061,8 +1488,24 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
                 if isinstance(d, dict) and not d.get("error")
             ]
         total_blocks = 0
+        supervision_conflict_found = False
         for det in hp_details:
             b_name = (det.get("basic") or {}).get("name") or f"id={det.get('id')}"
+            comps = det.get("companies") or {}
+            dev_b = _clean_bin((comps.get("developer") or {}).get("bin"))
+            spv_b = _clean_bin((comps.get("authorized_spv") or {}).get("bin"))
+            for sup_role in ("author_supervision", "tech_supervision"):
+                sup_b = _clean_bin((comps.get(sup_role) or {}).get("bin"))
+                if sup_b:
+                    if sup_b not in supervision_bins and sup_b not in company_bins:
+                        supervision_bins.append(sup_b)
+                    participant_roles.setdefault(sup_b, sup_role)
+                    if sup_b in (dev_b, spv_b) and not supervision_conflict_found:
+                        supervision_conflict_found = True
+                        yellow_flags.append(
+                            f"Совпадение БИН ({sup_b}) между застройщиком/SPV и надзором ({sup_role}) по {b_name}: "
+                            "проверьте независимость технического/авторского надзора."
+                        )
             loc = det.get("location") or {}
             cad = loc.get("cadastral_number") or ""
             if cad and cad not in cadastrals_from_hp:
@@ -1097,10 +1540,43 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
                 f"Найдено очередей/карточек ЖК: {len(hp_details)} (блоков/пятен: {total_blocks}): "
                 "обязательно сверьте, что ваша очередь и блок совпадают с разрешением и гарантией."
             )
-    elif isinstance(hp_search, dict) and not hp_search.get("error"):
-        yellow_flags.append(
-            "Объект/застройщик не найден в белом реестре homeportal.kz (нет видимой гарантии КЖК, участия БВУ или разрешения МИО)."
-        )
+    else:
+        if target_bin:
+            company_bins.append(target_bin)
+            participant_roles[target_bin] = "target"
+        if isinstance(hp_search, dict) and not hp_search.get("error"):
+            yellow_flags.append(
+                "Объект/застройщик не найден в белом реестре homeportal.kz (нет видимой гарантии КЖК, участия БВУ или разрешения МИО)."
+            )
+
+    # Офлайн-профиль всех найденных БИН и отсев не-юрлиц (ПДн физлиц не запрашиваем во внешних API)
+    all_profile_bins = list(dict.fromkeys(company_bins[:3] + supervision_bins[:2]))
+    bin_profiles = [
+        p for p in (_analyze_bin_profile(b, role=participant_roles.get(b, "")) for b in all_profile_bins)
+        if p is not None
+    ]
+    legal_bin_set = {bp["bin"] for bp in bin_profiles if bp.get("is_legal_entity")}
+    legal_company_bins = [b for b in company_bins if b in legal_bin_set]
+    legal_supervision_bins = [b for b in supervision_bins if b in legal_bin_set]
+
+    for bp in bin_profiles:
+        if not bp.get("is_legal_entity"):
+            continue
+        role_label = bp.get("role") or "юрлицо"
+        if bp.get("is_branch") and bp["bin"] in legal_company_bins:
+            yellow_flags.append(
+                f"БИН {bp['bin']} ({role_label}) относится к категории '{bp['branch_type']}': "
+                "проверьте полномочия и головную организацию."
+            )
+        if bp.get("is_young_spv") and not first_item and bp["bin"] in legal_company_bins:
+            yellow_flags.append(
+                f"Молодое юрлицо БИН {bp['bin']} (регистрация {bp['registration_ym']}, возраст {bp['age_months']} мес.) "
+                "при отсутствии видимой гарантии КЖК."
+            )
+        elif (bp.get("age_months") or 0) >= 60 and bp.get("role") in ("developer", "target", "authorized_spv"):
+            green_signals.append(
+                f"БИН {bp['bin']} ({role_label}) зарегистрирован {bp['registration_ym']} (возраст > 5 лет)."
+            )
 
     def _run_qportal():
         q_text = _clean_search_query(q) if (q and _clean_bin(q) != q.strip()) else ""
@@ -1109,24 +1585,34 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
             res = search_expertise(query=q_text, limit=5, include_details=True)
         if (not res or res.get("returned", 0) == 0) and developer_name_found:
             res = search_expertise(customer=developer_name_found, limit=5, include_details=True)
-        if (not res or res.get("returned", 0) == 0) and target_bin:
-            res = search_expertise(bin_number=target_bin, limit=5, include_details=True)
+        if (not res or res.get("returned", 0) == 0) and legal_company_bins:
+            res = search_expertise(bin_number=legal_company_bins[0], limit=5, include_details=True)
         return res or {"returned": 0, "items": []}
 
-    # Фаза 2: параллельно запускаем проверки, зависящие от БИН/координат/названия застройщика
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    # Фаза 2: параллельно запускаем проверки только для БИН застройщика/SPV (надзор отдельно)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         f_qp = pool.submit(_safe, _run_qportal)
-        f_kgd = [pool.submit(_safe, _kgd_quick_check, b) for b in all_bins[:2]]
+        f_kgd = [pool.submit(_safe, _kgd_quick_check, b) for b in legal_company_bins[:2]]
+        f_kgd_unrel = pool.submit(_safe, _check_kgd_unreliable, legal_company_bins[:2], effective_city) if (include_kgd_registries and legal_company_bins) else None
+        f_dfo = pool.submit(_safe, _check_dfo_financials, legal_company_bins[:2]) if legal_company_bins else None
         f_land = pool.submit(_safe, _check_land_egkn, cadastrals_from_hp, address, coords_from_hp, q)
-        f_rnu = pool.submit(_safe, _check_rnu_zakup, all_bins) if all_bins else None
+        f_rnu = pool.submit(_safe, _check_rnu_zakup, legal_company_bins[:2]) if legal_company_bins else None
+        f_sup_rnu = pool.submit(_safe, _check_rnu_zakup, legal_supervision_bins[:2]) if legal_supervision_bins else None
         f_enbek = pool.submit(_safe, _check_enbek_hiring, developer_name_found or (q if not target_bin else ""))
+        f_gask = pool.submit(_safe, _check_govkz_gask_mentions, q, developer_name_found, effective_city)
+        f_corp = pool.submit(_safe, _check_corporate_footprint, legal_company_bins[:2], developer_name_found)
 
         qportal_res = f_qp.result()
         kgd_checks = [f.result() for f in f_kgd]
         kgd_res = kgd_checks[0] if len(kgd_checks) == 1 else ({"companies": kgd_checks} if kgd_checks else None)
+        kgd_unrel_res = f_kgd_unrel.result() if f_kgd_unrel else None
+        dfo_res = f_dfo.result() if f_dfo else None
         land_res = f_land.result()
         rnu_res = f_rnu.result() if f_rnu else None
+        sup_rnu_res = f_sup_rnu.result() if f_sup_rnu else None
         enbek_res = f_enbek.result()
+        gask_res = f_gask.result()
+        corp_res = f_corp.result()
 
     has_approved_expertise = False
     if isinstance(qportal_res, dict) and not qportal_res.get("error"):
@@ -1153,6 +1639,67 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
         if kres.get("false_deals_count", 0) > 0:
             red_flags.append(f"КГД ({kb}): найдены сделки без фактического выполнения работ ({kres['false_deals_count']}).")
 
+    if isinstance(kgd_unrel_res, dict) and not kgd_unrel_res.get("error"):
+        for comp_u in kgd_unrel_res.get("companies") or []:
+            if not isinstance(comp_u, dict) or comp_u.get("error"):
+                continue
+            ub = comp_u.get("bin")
+            matches_u = comp_u.get("matches") or []
+            if matches_u:
+                crit = [m for m in matches_u if m.get("category") in _KGD_CRITICAL_CATEGORIES]
+                overdue = [m for m in matches_u if m.get("category") not in _KGD_CRITICAL_CATEGORIES]
+                if crit:
+                    cats = ", ".join(sorted({str(m.get("category")) for m in crit}))
+                    red_flags.append(f"КГД ({ub}): числится в критических реестрах неблагонадежных ({cats}).")
+                if overdue:
+                    cats = ", ".join(sorted({str(m.get("category")) for m in overdue}))
+                    yellow_flags.append(f"КГД ({ub}): найдена налоговая задолженность в реестрах ({cats}).")
+
+    if isinstance(dfo_res, dict) and not dfo_res.get("error"):
+        for dcomp in dfo_res.get("companies") or []:
+            db = dcomp.get("bin")
+            yr = dcomp.get("latest_year")
+            rev = dcomp.get("revenue_kzt_k")
+            net = dcomp.get("net_profit_kzt_k")
+            eq = dcomp.get("equity_kzt_k")
+            if isinstance(eq, (int, float)) and eq < 0:
+                yellow_flags.append(f"ДФО ({db}, {yr}): отрицательный собственный капитал ({eq:,} тыс. тг).")
+            elif isinstance(net, (int, float)) and net < 0:
+                yellow_flags.append(f"ДФО ({db}, {yr}): зафиксирован чистый убыток ({net:,} тыс. тг).")
+            elif yr is not None:
+                metric_parts = []
+                if rev is not None:
+                    metric_parts.append(f"выручка {rev:,} тыс. тг" if isinstance(rev, (int, float)) else f"выручка {rev}")
+                if net is not None:
+                    metric_parts.append(f"чистая прибыль {net:,} тыс. тг" if isinstance(net, (int, float)) else f"чистая прибыль {net}")
+                if dcomp.get("employees") is not None:
+                    metric_parts.append(f"штат {dcomp['employees']}")
+                detail_str = f" ({', '.join(metric_parts)})" if metric_parts else ""
+                green_signals.append(f"ДФО ({db}, {yr}): открытая финотчетность{detail_str}.")
+
+    if isinstance(gask_res, dict) and not gask_res.get("error") and gask_res.get("hits", 0) > 0:
+        first_g = gask_res["items"][0]
+        yellow_flags.append(
+            f"gov.kz ({first_g.get('agency')}): найдены официальные новости с риск-маркерами ({gask_res['hits']} шт., "
+            f"например: '{first_g.get('title')}')."
+        )
+
+    if isinstance(corp_res, dict) and not corp_res.get("error"):
+        if corp_res.get("gov_contracts_supplier"):
+            tot_c = sum(x.get("supplier_contracts_count", 0) for x in corp_res["gov_contracts_supplier"])
+            green_signals.append(f"zakup.gov.kz: опыт исполнения госконтрактов как поставщик ({tot_c} записей).")
+        if corp_res.get("kase_issuers"):
+            codes = ", ".join(str(x.get("code") or x.get("name")) for x in corp_res["kase_issuers"][:3])
+            green_signals.append(f"KASE: найден публичный эмитент ({codes}), дополнительное раскрытие отчетности.")
+        active_aifc = [x for x in (corp_res.get("aifc_registry") or []) if x.get("active", True)]
+        inactive_aifc = [x for x in (corp_res.get("aifc_registry") or []) if not x.get("active", True)]
+        if active_aifc:
+            green_signals.append(f"МФЦА (AIFC): действующая компания в публичном реестре AFSA ({len(active_aifc)}).")
+        if inactive_aifc:
+            yellow_flags.append(f"МФЦА (AIFC): в реестре AFSA найден неактивный/ликвидированный статус ({inactive_aifc[0].get('status')}).")
+        if corp_res.get("state_participation_eqazyna"):
+            green_signals.append(f"e-Qazyna: зафиксировано госучастие ({len(corp_res['state_participation_eqazyna'])}).")
+
     if isinstance(land_res, dict) and not land_res.get("error"):
         land_text = _norm(str(land_res))
         if any(bad in land_text for bad in ("ижс", "индивидуального жилищного", "дачн", "личного подсобного", "крестьянск")):
@@ -1161,7 +1708,12 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
             green_signals.append("ЕГКН: участок найден, целевое назначение соответствует жилой застройке.")
 
     if isinstance(rnu_res, dict) and not rnu_res.get("error") and rnu_res.get("in_rnu"):
-        red_flags.append(f"БИН числится в Реестре недобросовестных поставщиков zakup.gov.kz: {rnu_res['matches']}.")
+        red_flags.append(f"БИН застройщика/SPV числится в Реестре недобросовестных поставщиков zakup.gov.kz: {rnu_res['matches']}.")
+
+    if isinstance(sup_rnu_res, dict) and not sup_rnu_res.get("error") and sup_rnu_res.get("in_rnu"):
+        yellow_flags.append(
+            f"Организация надзора (авторский/технадзор) числится в РНУ zakup.gov.kz: {sup_rnu_res['matches']}."
+        )
 
     if isinstance(enbek_res, dict) and not enbek_res.get("error") and enbek_res.get("total_ads", 0) > 0:
         if enbek_res.get("construction_roles", 0) > 0:
@@ -1186,22 +1738,78 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
                     f"Существенный дисконт {abs(diff)}% к медиане {city} без видимой гарантии КЖК: требуется усиленная проверка документов."
                 )
 
-    # Итоговый светофор
+    # Итоговый светофор и числовой риск-скор
     in_white = bool(first_item)
     has_eco = bool(isinstance(eco_res, dict) and not eco_res.get("error") and eco_res.get("matched", 0) > 0)
+    has_delay_yellow = any("отставание" in f.lower() for f in yellow_flags)
+    serious_yellows = [
+        f for f in yellow_flags
+        if not f.startswith("Найдено очередей/карточек ЖК:")
+    ]
     if red_flags:
         verdict = "RED_CRITICAL"
-    elif in_white and not any("отставание" in f.lower() for f in yellow_flags):
+    elif in_white and not serious_yellows:
         verdict = "GREEN_VERIFIED"
-    elif in_white:
+    elif in_white and has_delay_yellow:
         verdict = "YELLOW_LEGAL_WITH_DELAY"
+    elif in_white:
+        verdict = "YELLOW_LEGAL_WITH_WARNINGS"
     elif has_approved_expertise or has_eco:
         verdict = "YELLOW_EARLY_STAGE"
     else:
         verdict = "ORANGE_HIGH_RISK"
-        yellow_flags.append(
-            "Объект не найден ни в белом реестре homeportal.kz, ни в госэкспертизе qportal.kz, ни на ecoportal.kz."
-        )
+
+    risk_score, score_breakdown = _compute_risk_score(
+        in_white=in_white,
+        red_flags=red_flags,
+        yellow_flags=yellow_flags,
+        green_signals=green_signals,
+        has_approved_expertise=has_approved_expertise,
+        has_eco=has_eco,
+    )
+
+    # Карта покрытия проверок (честно учитывает вложенные ошибки: ok / partial / error / skipped)
+    probe_map = {
+        "homeportal": hp_search,
+        "blacklists": blacklists,
+        "qportal_expertise": qportal_res,
+        "ecoportal": eco_res,
+        "bin_profiles": bin_profiles or None,
+        "kgd_basic": kgd_res,
+        "kgd_unreliable": kgd_unrel_res,
+        "dfo_financials": dfo_res,
+        "gask_news": gask_res,
+        "corporate_footprint": corp_res,
+        "egkn_land": land_res,
+        "zakup_rnu": rnu_res,
+        "supervision_rnu": sup_rnu_res,
+        "enbek_hiring": enbek_res,
+        "krisha_price": price_res,
+        "domain": domain_res,
+    }
+    checks_ok: list[str] = []
+    checks_partial: list[str] = []
+    checks_error: list[str] = []
+    checks_skipped: list[str] = []
+    for k_name, val in probe_map.items():
+        st = _classify_probe_status(val)
+        if st == "skipped":
+            checks_skipped.append(k_name)
+        elif st == "error":
+            checks_error.append(k_name)
+        elif st == "partial":
+            checks_partial.append(k_name)
+        else:
+            checks_ok.append(k_name)
+    attempted = len(checks_ok) + len(checks_partial) + len(checks_error)
+    weighted_ok = len(checks_ok) + 0.5 * len(checks_partial)
+    checks_summary = {
+        "ok": checks_ok,
+        "partial": checks_partial,
+        "error": checks_error,
+        "skipped": checks_skipped,
+        "coverage_pct": round(100.0 * weighted_ok / attempted, 1) if attempted else 0.0,
+    }
 
     manual_checks = [
         "Судебные дела (иски ГАСК о сносе, подрядчиков и дольщиков): https://portal-sot.kz (вход через ЭЦП/eGov Mobile).",
@@ -1213,6 +1821,9 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
 
     return {
         "verdict": verdict,
+        "risk_score": risk_score,
+        "score_breakdown": score_breakdown,
+        "checks_summary": checks_summary,
         "target": {"query": q, "bin": target_bin, "city": city, "address": address},
         "red_flags": red_flags,
         "yellow_flags": yellow_flags,
@@ -1224,12 +1835,18 @@ def audit_developer(query: str = "", bin_number: str = "", address: str = "",
                 "top_items": (hp_search.get("items") or [])[:5] if isinstance(hp_search, dict) else [],
                 "project_details": hp_details,
             },
+            "bin_profiles": bin_profiles,
             "blacklists": blacklists,
+            "gask_news": gask_res,
             "qportal_expertise": qportal_res,
             "ecoportal": eco_res,
             "kgd": kgd_res,
+            "kgd_unreliable": kgd_unrel_res,
+            "dfo_financials": dfo_res,
+            "corporate_footprint": corp_res,
             "egkn_land": land_res,
             "zakup_rnu": rnu_res,
+            "supervision_rnu": sup_rnu_res,
             "enbek_hiring": enbek_res,
             "krisha_price": price_res,
             "domain": domain_res,

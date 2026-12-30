@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import json
 import os
@@ -378,14 +379,27 @@ def check_unreliable(bin_number: str, region: str = "Астана",
     matches: list[dict] = []
     checked: list[str] = []
     errors: dict[str, str] = {}
-    for cat in cats:
+
+    def _check_one(cat: str) -> tuple[str, list[dict] | None, str | None]:
         try:
             idx = _load_registry_index(cat, tax_org_code)
-            checked.append(cat)
-            if b in idx:
-                matches.extend(idx[b])
+            return cat, list(idx.get(b) or []), None
         except Exception as exc:
-            errors[cat] = str(exc)[:180]
+            return cat, None, str(exc)[:180]
+
+    if len(cats) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(cats))) as pool:
+            results = list(pool.map(_check_one, cats))
+    else:
+        results = [_check_one(c) for c in cats]
+
+    for cat, found, err in results:
+        if err is not None:
+            errors[cat] = err
+        else:
+            checked.append(cat)
+            if found:
+                matches.extend(found)
 
     out: dict[str, Any] = {
         "bin": b,

@@ -240,6 +240,212 @@ class DevelopersKzFaultAndRegressionTests(unittest.TestCase):
             with self.assertRaises(developers_kz.LayoutChanged):
                 developers_kz.search_expertise(query="FORTIS")
 
+    def test_analyze_bin_profile_decodes_age_branch_and_rejects_individual(self) -> None:
+        mature = developers_kz._analyze_bin_profile("941240000193", role="developer")
+        assert mature is not None
+        self.assertTrue(mature["is_legal_entity"])
+        self.assertEqual(mature["registration_ym"], "1994-12")
+        self.assertFalse(mature["is_young_spv"])
+        self.assertFalse(mature["is_branch"])
+        self.assertGreaterEqual(mature["age_months"], 300)
+
+        branch = developers_kz._analyze_bin_profile("200541000123", role="authorized_spv")
+        assert branch is not None
+        self.assertTrue(branch["is_legal_entity"])
+        self.assertTrue(branch["is_branch"])
+        self.assertEqual(branch["branch_type"], "Филиал")
+
+        # 5-я цифра 3 -> ИИН физлица, не юрлицо
+        indiv = developers_kz._analyze_bin_profile("950101300001", role="target")
+        assert indiv is not None
+        self.assertFalse(indiv["is_legal_entity"])
+
+    def test_gask_news_filters_out_non_risk_news_and_catches_risk(self) -> None:
+        import gov_kz  # type: ignore  # noqa: PLC0415
+
+        # Реальный контракт gov_kz.search_news возвращает list[dict]
+        fake_news = [
+            {"id": "1", "created_date": "2026-12-01", "title": "Новый мурал украсил фасад ЖК FORTIS в Астане"},
+            {"id": "2", "created_date": "2026-12-05", "title": "Черновая отделка и отзывы жителей о ЖК FORTIS"},
+            {"id": "3", "created_date": "2026-12-10", "title": "ГАСК: приостановлено строительство ЖК FORTIS из-за нарушений"},
+        ]
+        with mock.patch.object(gov_kz, "search_news", return_value=fake_news):
+            res = developers_kz._check_govkz_gask_mentions("170840009907", "ЖК FORTIS", "Астана")
+        assert res is not None
+        self.assertEqual(res["hits"], 1)
+        self.assertEqual(res["items"][0]["id"], "3")
+        self.assertEqual(res["queries"], ["FORTIS"])
+
+    def test_corporate_footprint_guards_against_false_matches_and_logs_errors(self) -> None:
+        import aifc_aix  # type: ignore  # noqa: PLC0415
+        import eqazyna  # type: ignore  # noqa: PLC0415
+        import kase  # type: ignore  # noqa: PLC0415
+        import zakup_gov_kz  # type: ignore  # noqa: PLC0415
+
+        # zakup возвращает чужой БИН -> не должно засчитываться; aifc возвращает Dissolved -> active=False
+        with mock.patch.object(zakup_gov_kz, "search_contracts", return_value={"count": 50, "organization": {"iin_bin": "999999999999"}}), \
+             mock.patch.object(eqazyna, "find_state_org", side_effect=RuntimeError("eqazyna down")), \
+             mock.patch.object(aifc_aix, "find_aifc_company", return_value=[{"bin": "200140000111", "name": "Test Ltd", "status": "Dissolved"}]), \
+             mock.patch.object(kase, "find_issuer", return_value=[{"code": "AIRA", "name": "Air Astana"}]):
+            res = developers_kz._check_corporate_footprint(["200140000111"], developer_name="Астана")
+        assert res is not None
+        self.assertEqual(res["gov_contracts_supplier"], [])
+        self.assertEqual(res["kase_issuers"], [])
+        self.assertEqual(len(res["aifc_registry"]), 1)
+        self.assertFalse(res["aifc_registry"][0]["active"])
+        self.assertIn("errors", res)
+        self.assertIn("eqazyna:200140000111", res["errors"])
+
+    def test_checks_summary_detects_nested_errors_and_supervision_rnu_is_not_red(self) -> None:
+        self.assertEqual(developers_kz._classify_probe_status({"taxpayer_error": "t", "false_deals_error": "f"}), "error")
+        self.assertEqual(developers_kz._classify_probe_status({"taxpayer_error": "t", "false_deals_count": 0}), "partial")
+        self.assertEqual(
+            developers_kz._classify_probe_status({"companies": [{"bin": "1", "error": "boom"}]}),
+            "error",
+        )
+        # Если организация технадзора в РНУ, а застройщик чист -> желтый флаг, не RED_CRITICAL
+        fake_hp = {
+            "total": 1, "returned": 1,
+            "items": [{
+                "id": 701, "name": "ЖК Норма", "authority": "Гарантия КЖК",
+                "developer_name": "ТОО ДоброСтрой", "developer_bin": "180140000111",
+                "authorized_name": "ТОО СПВ Норма", "authorized_bin": "220140000222",
+                "region": "г. Алматы",
+            }],
+        }
+        fake_det = {
+            "id": 701, "basic": {"name": "ЖК Норма"},
+            "companies": {
+                "developer": {"name": "ТОО ДоброСтрой", "bin": "180140000111"},
+                "authorized_spv": {"name": "ТОО СПВ Норма", "bin": "220140000222"},
+                "tech_supervision": {"name": "ТОО Чужой Надзор", "bin": "190540000333"},
+            },
+            "blocks": [], "location": {}, "progress": None,
+        }
+
+        def fake_rnu(bins: list[str]):
+            if "190540000333" in bins:
+                return {"checked_bins": bins, "in_rnu": True, "matches": [{"bin": "190540000333"}]}
+            return {"checked_bins": bins, "in_rnu": False, "matches": []}
+
+        with mock.patch.object(developers_kz, "search_projects", return_value=fake_hp), \
+             mock.patch.object(developers_kz, "get_project", return_value=fake_det), \
+             mock.patch.object(developers_kz, "check_blacklists", return_value={"total_hits": 0, "errors": {"khc": "503"}}), \
+             mock.patch.object(developers_kz, "search_ecoportal", return_value={"matched": 0, "items": []}), \
+             mock.patch.object(developers_kz, "search_expertise", return_value={"returned": 0, "items": []}), \
+             mock.patch.object(developers_kz, "_kgd_quick_check", return_value={"bin": "180140000111", "taxpayer_found": True, "name": "ТОО ДоброСтрой", "false_deals_count": 0}), \
+             mock.patch.object(developers_kz, "_check_kgd_unreliable", return_value={"companies": [{"bin": "180140000111", "error": "timeout"}]}), \
+             mock.patch.object(developers_kz, "_check_dfo_financials", return_value={"checked_bins": ["180140000111"], "found_count": 0, "companies": []}), \
+             mock.patch.object(developers_kz, "_check_land_egkn", return_value=None), \
+             mock.patch.object(developers_kz, "_check_rnu_zakup", side_effect=fake_rnu), \
+             mock.patch.object(developers_kz, "_check_enbek_hiring", return_value={"total_ads": 0}), \
+             mock.patch.object(developers_kz, "_check_govkz_gask_mentions", return_value={"hits": 0, "items": []}), \
+             mock.patch.object(developers_kz, "_check_corporate_footprint", return_value={"gov_contracts_supplier": [], "state_participation_eqazyna": [], "aifc_registry": [], "kase_issuers": []}):
+            res = developers_kz.audit_developer(query="ЖК Норма", city="Астана")
+
+        self.assertEqual(res["verdict"], "YELLOW_LEGAL_WITH_WARNINGS")
+        self.assertEqual(res["red_flags"], [])
+        self.assertTrue(any("Организация надзора" in f for f in res["yellow_flags"]))
+        self.assertIn("kgd_unreliable", res["checks_summary"]["error"])
+        self.assertIn("blacklists", res["checks_summary"]["partial"])
+        self.assertLess(res["checks_summary"]["coverage_pct"], 100.0)
+
+    def test_audit_developer_expanded_signals_and_risk_score(self) -> None:
+        fake_hp_search = {
+            "total": 1,
+            "returned": 1,
+            "items": [{
+                "id": 501,
+                "name": 'ЖК "Тест Дом"',
+                "authority": "Гарантия КЖК",
+                "developer_name": "ТОО Тест Девелопер",
+                "developer_bin": "200140000111",
+                "authorized_name": "ТОО Тест СПВ",
+                "authorized_bin": "240140000222",
+                "latitude": 51.12,
+                "longitude": 71.43,
+            }],
+        }
+        fake_project = {
+            "id": 501,
+            "basic": {"name": 'ЖК "Тест Дом"'},
+            "companies": {
+                "developer": {"name": "ТОО Тест Девелопер", "bin": "200140000111"},
+                "authorized_spv": {"name": "ТОО Тест СПВ", "bin": "240140000222"},
+                # Совпадение БИН технадзора и застройщика должно поднять yellow_flag
+                "tech_supervision": {"name": "ТОО Тест Девелопер", "bin": "200140000111"},
+            },
+            "blocks": [{"spot_number": "1"}],
+            "location": {"cadastral_number": "21320072619", "latitude": 51.12, "longitude": 71.43},
+            "progress": {"report_date": "2026-12-01", "construction_delay_days": 0, "actual_cmr_percent": 50, "planned_cmr_percent": 50},
+        }
+        fake_bl = {
+            "total_hits": 0,
+            "republic_blacklist_art12_1": [],
+            "homeportal_illegal_objects": [],
+            "khc_warranty_cases": [],
+            "akimat_blacklists_govkz": [],
+        }
+        fake_kgd_unrel = {
+            "checked_bins": ["240140000222", "200140000111"],
+            "region": "Астана",
+            "any_unreliable": True,
+            "companies": [{
+                "bin": "200140000111",
+                "tax_org_name": "ДГД по г. Астана",
+                "checked_categories": ["BANKRUPT", "AGENT_TAX_OVERDUE"],
+                "is_unreliable": True,
+                "hits": 2,
+                "matches": [
+                    {"category": "BANKRUPT", "bin": "200140000111"},
+                    {"category": "AGENT_TAX_OVERDUE", "bin": "200140000111"},
+                ],
+            }],
+        }
+        fake_dfo = {
+            "checked_bins": ["200140000111"],
+            "found_count": 1,
+            "companies": [{
+                "bin": "200140000111",
+                "latest_year": 2025,
+                "revenue_kzt_k": 100000,
+                "net_profit_kzt_k": -5000,
+                "equity_kzt_k": -1000,
+                "employees": 12,
+            }],
+        }
+        fake_gask = {"agencies": ["astana"], "query": "Тест Дом", "hits": 1, "items": [{"agency": "astana", "title": "Штраф по ЖК Тест Дом"}]}
+        fake_corp = {"gov_contracts_supplier": [{"bin": "200140000111", "supplier_contracts_count": 3}], "state_participation_eqazyna": [], "aifc_registry": [], "kase_issuers": []}
+
+        with mock.patch.object(developers_kz, "search_projects", return_value=fake_hp_search), \
+             mock.patch.object(developers_kz, "get_project", return_value=fake_project), \
+             mock.patch.object(developers_kz, "check_blacklists", return_value=fake_bl), \
+             mock.patch.object(developers_kz, "search_ecoportal", return_value={"matched": 0, "items": []}), \
+             mock.patch.object(developers_kz, "search_expertise", return_value={"returned": 0, "items": []}), \
+             mock.patch.object(developers_kz, "_kgd_quick_check", return_value={"bin": "200140000111", "taxpayer_found": True, "name": "ТОО Тест", "false_deals_count": 0}), \
+             mock.patch.object(developers_kz, "_check_kgd_unreliable", return_value=fake_kgd_unrel), \
+             mock.patch.object(developers_kz, "_check_dfo_financials", return_value=fake_dfo), \
+             mock.patch.object(developers_kz, "_check_land_egkn", return_value={"mode": "cadastral", "parcel": {"purpose": "многоквартирный жилой дом"}}), \
+             mock.patch.object(developers_kz, "_check_rnu_zakup", return_value={"checked_bins": ["200140000111"], "in_rnu": False, "matches": []}), \
+             mock.patch.object(developers_kz, "_check_enbek_hiring", return_value={"total_ads": 0}), \
+             mock.patch.object(developers_kz, "_check_govkz_gask_mentions", return_value=fake_gask), \
+             mock.patch.object(developers_kz, "_check_corporate_footprint", return_value=fake_corp):
+            res = developers_kz.audit_developer(query="ЖК Тест Дом", city="Астана")
+
+        self.assertEqual(res["verdict"], "RED_CRITICAL")
+        self.assertGreaterEqual(res["risk_score"], 70)
+        self.assertTrue(any("BANKRUPT" in f for f in res["red_flags"]))
+        self.assertTrue(any("AGENT_TAX_OVERDUE" in f for f in res["yellow_flags"]))
+        self.assertTrue(any("Совпадение БИН" in f for f in res["yellow_flags"]))
+        self.assertTrue(any("отрицательный собственный капитал" in f for f in res["yellow_flags"]))
+        self.assertTrue(any("gov.kz" in f for f in res["yellow_flags"]))
+        self.assertTrue(any("госконтрактов" in f for f in res["green_signals"]))
+        self.assertIn("checks_summary", res)
+        self.assertGreaterEqual(res["checks_summary"]["coverage_pct"], 90.0)
+        self.assertIn("bin_profiles", res["details"])
+        self.assertIn("kgd_unreliable", res["details"])
+        self.assertIn("dfo_financials", res["details"])
+
 
 class KgdFaultAndCacheTests(unittest.TestCase):
     def test_clean_bin_validation(self) -> None:

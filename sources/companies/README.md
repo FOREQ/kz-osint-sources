@@ -166,7 +166,7 @@ X-Portal-Token: <токен>
 | `check_blacklists(query, bin_number, region)` | `developer-blacklist` (ст. 12-1), `illegal-objects`, `khc.kz` (`status=3`), акиматы `gov.kz` | совпадения сразу по 4 официальным стоп-листам |
 | `search_expertise(query, customer, bin_number, limit)` | POST `gateway.qportal.kz/api/main/ProjectRegistry/search` и `/projectInfo` | проекты комплексной госэкспертизы (2026+, вкл. частные ЖК), № заключений и ТЭП |
 | `search_ecoportal(query, region, kind, limit)` | GET `ecoportal.kz/Rubric/PublicService/Index` | заявления ЗОНД/скрининга/ОВОС по региону |
-| `audit_developer(query, bin_number, address, city, price_per_m2, domain)` | сквозной аудит по всем открытым слоям | вердикт светофора (`GREEN_VERIFIED` / `YELLOW_LEGAL_WITH_DELAY` / `YELLOW_EARLY_STAGE` / `ORANGE_HIGH_RISK` / `RED_CRITICAL`), флаги и чек-лист ручных проверок |
+| `audit_developer(query, bin_number, address, city, price_per_m2, domain, include_kgd_registries)` | сквозной аудит по 15 открытым слоям (homeportal + надзор, 4 стоп-листа с Астаной, ГАСК gov.kz, qportal, ecoportal, офлайн-профиль БИН, КГД + 5 реестров неблагонадежных, финотчетность ДФО, ЕГКН, РНУ и госконтракты zakup, KASE, МФЦА, e-Qazyna, enbek, Krisha, WHOIS) | вердикт светофора, `risk_score` (0..100), `checks_summary` (покрытие), флаги и чек-лист ручных проверок |
 
 Контрольные значения (25.12.2026):
 - `get_project(1445)`: ЖК "FORTIS" (пятно 34), `ТОО "BAZIS-A Corp."` / `ТОО "Ак Дидар"`, кадастр `21-335-135-6353`, отставание `-59` дней, 34 ДДУ из 171 кв.
