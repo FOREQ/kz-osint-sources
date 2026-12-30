@@ -78,6 +78,7 @@ AREAS = _load_areas()  # 460 городов и районов: код -> наз�
 
 
 def organ_name(code: int) -> str | None:
+    """Название региона или района по коду органа qamqor (19 = РК, 4 цифры = регион, 6 цифр = район)."""
     return REGIONS.get(code) or AREAS.get(code)
 
 

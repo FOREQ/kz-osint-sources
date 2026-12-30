@@ -733,7 +733,7 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
         (
             "kz_catalog",
             kz_catalog,
-            "Список всех 24 тематических групп (32 источника, 152 инструмента) kz-osint. "
+            "Список всех 24 тематических групп (33 источника, 152 инструмента) kz-osint. "
             "Без аргументов выводит все источники; с source='developers'|'zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
             "показывает точные сигнатуры и параметры для kz_call.",
             dummy_src,
@@ -811,6 +811,8 @@ def main(argv: list[str] | None = None) -> None:
         "--compact" in argv or os.environ.get("KZ_OSINT_COMPACT", "").strip() in ("1", "true", "yes")
     )
     if "--list" in argv:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         if minimal:
             tools = load_minimal_tools()
             mode = " (minimal)"

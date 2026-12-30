@@ -1,0 +1,72 @@
+name: Live Sources Selfcheck
+
+on:
+  schedule:
+    # Каждый понедельник в 09:00 по Астане (04:00 UTC), по 1 безобидному запросу на источник
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Префиксы источников через пробел (пусто = все)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  selfcheck:
+    name: Live selfcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run mcp/selfcheck.py
+        id: run_check
+        env:
+          INPUT_SOURCES: ${{ inputs.sources }}
+        run: |
+          set +e
+          if [ -n "$INPUT_SOURCES" ]; then
+            read -ra sources <<< "$INPUT_SOURCES"
+            python -u mcp/selfcheck.py "${sources[@]}" | tee selfcheck.log
+          else
+            python -u mcp/selfcheck.py | tee selfcheck.log
+          fi
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Live selfcheck report"
+            echo ""
+            echo "Exit code: \`$code\`"
+            echo ""
+            echo "Примечание: часть госсайтов РК ограничивает доступ для зарубежных IP GitHub-раннеров."
+            echo ""
+            echo '```text'
+            cat selfcheck.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Upload selfcheck log
+        uses: actions/upload-artifact@v4
+        with:
+          name: selfcheck-log
+          path: selfcheck.log
+          retention-days: 14
