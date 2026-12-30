@@ -111,7 +111,8 @@ class ProtocolAndDoctorTests(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertTrue(data["env"]["DATA_EGOV_API_KEY_set"])
         self.assertEqual(data["sources_count"], len(server.SOURCES))
-        self.assertEqual(data["modes"]["compact"]["tools"], 24)
+        self.assertEqual(data["modes"]["compact"]["tools"], len(server.load_compact_tools()))
+        self.assertLessEqual(data["modes"]["compact"]["tools"], 28)
         self.assertEqual(data["modes"]["minimal"]["tools"], 2)
 
 

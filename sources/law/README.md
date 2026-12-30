@@ -134,3 +134,22 @@ API нет, разбор HTML. Без входа и без cookie.
 - `list_ministries("минцифры")` -> `maidd`; `list_ministries("минфин")` -> `minfin`; `list_ministries("минздрав")` -> `dsm`.
 - `get_document(1063488)`: Гражданский бюджет МФ РК на 2027-2029 годы, 1 PDF (`HEAD 200`).
 - `get_structure("maidd")`: БИН `161140016747`, 7 руководителей, 5 комитетов, 18 подведомственных организаций.
+
+
+## Верховный Суд РК (`sud_gov_kz.py`)
+
+Открытые материалы портала `https://sud.gov.kz` (без входа, ЭЦП и капчи). Проверено 31.12.2026.
+
+| Функция | Запрос | Что возвращает |
+|---|---|---|
+| `list_practice_reviews(query, limit)` | GET `/rus/content/obzory-sudebnoy-praktiki` | обзоры и обобщения судебной практики (DOCX/PDF) |
+| `list_plenary_resolutions(year, query, limit)` | GET `/rus/content/postanovleniya-plenarnogo-zasedaniya` + страница года | постановления пленарного заседания Верховного Суда (PDF/DOCX) |
+| `search_site(query, limit)` | GET `/rus/search/node/<query>` или `/rus/news` | поиск публикаций, итогов правосудия и новостей Верховного Суда |
+
+Ограничения:
+- Внешний дашборд `http://stat.sud.kz/extensions/DoingBusiness/DoingBusiness.html` на 31.12.2026 не отвечает по таймауту.
+- Поиск конкретных дел по БИН/стороне в Судебном кабинете (`https://portal-sot.kz`) требует ЭЦП.
+
+Контрольные значения на 31.12.2026:
+- `list_practice_reviews(query="налог")`: 82 обзора на странице, включает `Анализ судебной практики по налоговым вопросам, ч.1` (`docx`).
+- `list_plenary_resolutions(year="2026")`: 7 постановлений за 2026 год (`postanovlenie_no3_ard_rus.pdf`, `postanovlenie_no4_nks_rus.pdf` и др.).

@@ -3,16 +3,16 @@ name: kz-factcheck
 description: >-
   Проверка фактов и поиск по казахстанским открытым источникам через MCP-сервер
   kz-osint: НПА и приказы (офлайн-индекс zan_find_npa, zan_get_npa_full_text, gov.kz),
-  компании и застройщики (KASE, ДФО, e-Qazyna, МФЦА/AIX, КГД БИН/банкроты, КЖК homeportal/qportal/ecoportal),
-  госзакупки (zakup.gov.kz), земля (ЕГКН), бюджет, статистика (Талдау, новый Талдау, AI TALDAU, БНС, Qamqor),
-  экономика и рынок труда (Нацбанк, ЕНПФ, Krisha, enbek.kz) и WHOIS доменов .kz.
+  компании, недропользователи и застройщики (KASE, ДФО, e-Qazyna, minerals.e-qazyna.kz, МФЦА/AIX, КГД БИН/банкроты, КЖК homeportal/qportal/ecoportal),
+  судебная практика (sud.gov.kz), госзакупки (zakup.gov.kz), земля (ЕГКН), бюджет, статистика (Талдау, новый Талдау, AI TALDAU, БНС, Qamqor),
+  экономика, финрегулятор и рынок труда (Нацбанк, АРРФР, ЕНПФ, Krisha, enbek.kz) и WHOIS доменов .kz.
 ---
 
 # Проверка фактов по открытым источникам Казахстана
 
 Всегда используй подключенные MCP-инструменты `kz-osint` в первую очередь, вместо общего веб-поиска.
 
-Если сервер запущен в компактном режиме (`--compact`, по умолчанию в плагине ChatGPT Desktop / Codex из-за общего лимита 32 инструментов с учетом `node_repl`), все 152 функции сгруппированы в **24 инструмента** (`developers`, `zan`, `adilet`, `legalacts`, `govkz`, `kase`, `dfo`, `data_egov` с `kgd`/`elicense`, `eqazyna`, `aifc_aix`, `zakup`, `egkn` с `aisgzk`, `budget`, `dialog`, `invest`, `taldau` с `new_taldau`, `ai_taldau`, `stat` с `stat_jur`, `qamqor`, `nbk`, `enpf`, `krisha`, `enbek`, `nic` с `ps`/`hoster`/`whoiskz`). Вызывай их через `action` и словарь `params`, например:
+Если сервер запущен в компактном режиме (`--compact`, по умолчанию в плагине ChatGPT Desktop / Codex из-за общего лимита 32 инструментов с учетом `node_repl`), все 165 функции сгруппированы в **27 инструмента** (`developers`, `minerals`, `ardfm`, `sud`, `zan`, `adilet`, `legalacts`, `govkz`, `kase`, `dfo`, `data_egov` с `kgd`/`elicense`, `eqazyna`, `aifc_aix`, `zakup`, `egkn` с `aisgzk`, `budget`, `dialog`, `invest`, `taldau` с `new_taldau`, `ai_taldau`, `stat` с `stat_jur`, `qamqor`, `nbk`, `enpf`, `krisha`, `enbek`, `nic` с `ps`/`hoster`/`whoiskz`). Вызывай их через `action` и словарь `params`, например:
 - `zan(action="find_npa", params={"query": "прикреплен"})` и `zan(action="get_npa_full_text", params={"zan_id": 148575})`
 - `kase(action="find_issuer", params={"query": "Казахтелеком"})`
 - `zakup(action="search_contracts", params={"organization": "941240000193", "role": "customer"})`
@@ -41,5 +41,8 @@ description: >-
 - **Земля и кадастр:** `egkn_get_parcel` по 11-значному кадастровому номеру, `egkn_search` по адресу (регион и район определяются автоматически; в названиях улиц ЕГКН учитывает казахские буквы, например Достық), `egkn_parcels_at` по координатам (автоподбор района в Астане, Алматы и Шымкенте), `egkn_find_district` для поиска кодов районов.
 - **Бюджет и инвестпроекты:** `budget_search`, `budget_get_program`, `dialog_search`, `invest_list_projects`, `invest_list_press_releases`.
 - **Статистика:** для свежих цифр по Казахстану и всем 20 регионам (население, инфляция, безработица, ВРП, доходы) сначала всегда вызывай `stat_region_summary` (в `--compact`: `stat(action="region_summary", params={"param": "POPULATION"})`, отвечает за <1с). Для остальных вопросов на естественном языке и отчетов PDF/DOCX/PPTX/XLSX используй `ai_taldau_ask` / `ai_taldau_create_report`, для таблиц по годам используй `new_taldau_*`, для XLSX `stat_list_tables` + `stat_read_xlsx`, для длинных рядов `taldau_*`, для правовой статистики `qamqor_*`. Если `stat_region_summary` или `ai_taldau_ask` уже дали точные цифры с датой среза, не трать время на повторные проверки через `taldau` и `stat_search_site`.
-- **Экономика, жилье и рынок труда:** `nbk_*` (базовая ставка, курсы, кредиты и ипотека), `enpf_*` (изъятия пенсионных накоплений), `krisha_price_per_m2_trend` / `krisha_listing_views` / `krisha_price_analysis`, `enbek_search_vacancies` / `enbek_salary_summary` / `enbek_get_vacancy` (открытые вакансии компаний и рыночные вилки зарплат min/p25/median/p75/max без персональных данных).
+- **Финрегулятор АРРФР (банки, МФО, ломбарды, страховые, брокеры, коллекторы, финансовые пирамиды и псевдоброкеры):** сразу вызывай `ardfm_check_financial_org` (в `--compact`: `ardfm(action="check_financial_org", params={"query_or_bin": "..."})`) или точечно `ardfm_check_blacklist`, `ardfm_list_licensed`, `ardfm_search_enforcement_news`. Для компаний с лицензией МФЦА/AFSA дополнительно вызывай `aifc_aix_find_aifc_company`.
+- **Недропользование РК (лицензии ОПИ/ТПИ, контракты, ЛКУ, месторождения ТПИ и УВС):** `minerals_search_subsoil_users`, `minerals_get_subsoil_user` (по БИН: лицензии, план/факт ЛКУ, нарушения), `minerals_search_licenses`, `minerals_search_contracts`, `minerals_get_license_or_contract`, `minerals_search_mineral_objects` (`kind="tpi"` или `"hc"`).
+- **Судебная практика и публикации Верховного Суда РК (`sud.gov.kz`):** `sud_list_practice_reviews`, `sud_list_plenary_resolutions`, `sud_search_site` (для конкретных дел по БИН в Судебном кабинете `portal-sot.kz` требуется ЭЦП).
+- **Экономика, жилье и рынок труда:** `nbk_*` (базовая ставка, курсы, кредиты и ипотека), `ardfm_*` (лицензии и черный список финрегулятора), `enpf_*` (изъятия пенсионных накоплений), `krisha_price_per_m2_trend` / `krisha_listing_views` / `krisha_price_analysis`, `enbek_search_vacancies` / `enbek_salary_summary` / `enbek_get_vacancy` (открытые вакансии компаний и рыночные вилки зарплат min/p25/median/p75/max без персональных данных).
 - **Домены .kz:** `nic_rdap`, `nic_whois`, `ps_whois`, `whoiskz_whois` (`hoster_whois` закрыт сайтом от автоматического доступа).

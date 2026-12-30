@@ -77,14 +77,30 @@ _ECOPORTAL_OBLASTS: dict[str, tuple[int, str]] = {
     "шымкент": (57550, "г. Шымкент"),
     "shymkent": (57550, "г. Шымкент"),
     "акмолинская": (57353, "Акмолинская область"),
+    "кокшетау": (57353, "Акмолинская область"),
     "актюбинская": (57355, "Актюбинская область"),
+    "актобе": (57355, "Актюбинская область"),
+    "aktobe": (57355, "Актюбинская область"),
     "алматинская": (57356, "Алматинская область"),
+    "конаев": (57356, "Алматинская область"),
     "атырауская": (57357, "Атырауская область"),
+    "атырау": (57357, "Атырауская область"),
+    "atyrau": (57357, "Атырауская область"),
     "карагандинская": (57360, "Карагандинская область"),
+    "караганда": (57360, "Карагандинская область"),
+    "karaganda": (57360, "Карагандинская область"),
     "костанайская": (57361, "Костанайская область"),
+    "костанай": (57361, "Костанайская область"),
+    "kostanay": (57361, "Костанайская область"),
     "мангистауская": (57363, "Мангистауская область"),
+    "актау": (57363, "Мангистауская область"),
+    "aktau": (57363, "Мангистауская область"),
+    "mangystau": (57363, "Мангистауская область"),
     "павлодарская": (57364, "Павлодарская область"),
+    "павлодар": (57364, "Павлодарская область"),
+    "pavlodar": (57364, "Павлодарская область"),
     "туркестанская": (57366, "Туркестанская область"),
+    "туркестан": (57366, "Туркестанская область"),
 }
 
 _ECOPORTAL_KINDS: dict[str, str] = {
@@ -106,6 +122,8 @@ _AKIMAT_BLACKLIST_NEWS: dict[str, tuple[str, str]] = {
     "астана": ("610160", "2023-08-29"),
     "алматы": ("1033811", "2025-07-14"),
     "шымкент": ("884013", "2024-11-15"),
+    "караганда": ("526580", "2023-03-27"),
+    "актобе": ("814987", "2024-07-24"),
 }
 
 _AKIMAT_CITY_ALIASES: dict[str, str] = {
@@ -116,16 +134,71 @@ _AKIMAT_CITY_ALIASES: dict[str, str] = {
     "almaty": "алматы",
     "шымкент": "шымкент",
     "shymkent": "шымкент",
+    "караганда": "караганда",
+    "карагандинская": "караганда",
+    "karaganda": "караганда",
+    "актобе": "актобе",
+    "актюбинская": "актобе",
+    "aktobe": "актобе",
 }
 
 _GASK_AGENCIES: dict[str, tuple[str, ...]] = {
-    "астана": ("astana",),
-    "нур-султан": ("astana",),
-    "astana": ("astana",),
+    "астана": ("astana-kkgs", "astana"),
+    "нур-султан": ("astana-kkgs", "astana"),
+    "astana": ("astana-kkgs", "astana"),
     "алматы": ("almaty-ugask", "almaty"),
     "almaty": ("almaty-ugask", "almaty"),
-    "шымкент": ("shymkent",),
-    "shymkent": ("shymkent",),
+    "шымкент": ("shymkent-kurylys-bakylau", "shymkent"),
+    "shymkent": ("shymkent-kurylys-bakylau", "shymkent"),
+    "караганда": ("karaganda-gask", "karaganda"),
+    "карагандинск": ("karaganda-gask", "karaganda"),
+    "karaganda": ("karaganda-gask", "karaganda"),
+    "актау": ("mangystau-gzk", "mangystau"),
+    "мангистау": ("mangystau-gzk", "mangystau"),
+    "aktau": ("mangystau-gzk", "mangystau"),
+    "mangystau": ("mangystau-gzk", "mangystau"),
+    "атырау": ("atyrau-saulet-bakylau", "atyrau"),
+    "atyrau": ("atyrau-saulet-bakylau", "atyrau"),
+    "актобе": ("aktobe-gask", "aktobe"),
+    "актюбинск": ("aktobe-gask", "aktobe"),
+    "aktobe": ("aktobe-gask", "aktobe"),
+    "костанай": ("kostanai-memleket-saulet", "kostanay"),
+    "kostanay": ("kostanai-memleket-saulet", "kostanay"),
+    "павлодар": ("pavlodar-bakylau", "pavlodar"),
+    "pavlodar": ("pavlodar-bakylau", "pavlodar"),
+    "усть-каменогорск": ("vko-gask", "akimvko"),
+    "вко": ("vko-gask", "akimvko"),
+    "восточно-казахстанск": ("vko-gask", "akimvko"),
+    "уральск": ("bko-saulet", "bko"),
+    "зко": ("bko-saulet", "bko"),
+    "западно-казахстанск": ("bko-saulet", "bko"),
+    "конаев": ("almobl-memleket-saulet", "almobl"),
+    "алматинск": ("almobl-memleket-saulet", "almobl"),
+    "кокшетау": ("aqmola-gask", "aqmola"),
+    "акмолинск": ("aqmola-gask", "aqmola"),
+    "тараз": ("zhambyl-memleket-saulet", "zhambyl"),
+    "жамбылск": ("zhambyl-memleket-saulet", "zhambyl"),
+    "кызылорда": ("kyzylorda-memleket-saulet", "kyzylorda"),
+    "кызылординск": ("kyzylorda-memleket-saulet", "kyzylorda"),
+    "петропавловск": ("sko-gask", "sko"),
+    "ско": ("sko-gask", "sko"),
+    "северо-казахстанск": ("sko-gask", "sko"),
+    "туркестан": ("baqylau-turkestan", "ontustik"),
+    "талдыкорган": ("zhetysu-gask", "zhetysu-oblysy"),
+    "жетысу": ("zhetysu-gask", "zhetysu-oblysy"),
+    "жетісу": ("zhetysu-gask", "zhetysu-oblysy"),
+    "жезказган": ("ulytau-gask", "ulytau"),
+    "улытау": ("ulytau-gask", "ulytau"),
+    "ұлытау": ("ulytau-gask", "ulytau"),
+    "семей": ("abay-inspection", "abay"),
+    "абайск": ("abay-inspection", "abay"),
+    "абай": ("abay-inspection", "abay"),
+    "қарағанды": ("karaganda-gask", "karaganda"),
+    "ақтөбе": ("aktobe-gask", "aktobe"),
+    "қостанай": ("kostanai-memleket-saulet", "kostanay"),
+    "қызылорда": ("kyzylorda-memleket-saulet", "kyzylorda"),
+    "өскемен": ("vko-gask", "akimvko"),
+    "қонаев": ("almobl-memleket-saulet", "almobl"),
 }
 
 _GASK_RISK_KEYWORDS: tuple[str, ...] = (
@@ -1131,6 +1204,21 @@ def _check_dfo_financials(bins: list[str]) -> dict | None:
     return out
 
 
+def _resolve_gask_agencies(city: str) -> tuple[str, ...]:
+    """Подбирает slug УГАСК и акимата на gov.kz по городу/области без ложных совпадений по 'ско'."""
+    reg_low = _norm(city)
+    if not reg_low:
+        return ("astana-kkgs", "astana", "almaty-ugask")
+    # Сначала проверяем более длинные ключи; для коротких аббревиатур (вко/зко/ско) требуем границы слова.
+    for k, slugs in sorted(_GASK_AGENCIES.items(), key=lambda kv: -len(kv[0])):
+        if len(k) <= 4:
+            if re.search(rf"(?<![а-яәіңғүұқөһa-z0-9]){re.escape(k)}(?![а-яәіңғүұқөһa-z0-9])", reg_low):
+                return slugs
+        elif k in reg_low:
+            return slugs
+    return ("astana-kkgs", "astana", "almaty-ugask")
+
+
 def _check_govkz_gask_mentions(query: str, developer_name: str, city: str) -> dict | None:
     raw_candidates = [query, developer_name]
     terms: list[str] = []
@@ -1148,14 +1236,7 @@ def _check_govkz_gask_mentions(query: str, developer_name: str, city: str) -> di
         sys.path.append(law_dir)
     import gov_kz  # type: ignore  # noqa: PLC0415
 
-    reg_low = _norm(city)
-    agencies: tuple[str, ...] = ()
-    for k, slugs in _GASK_AGENCIES.items():
-        if k in reg_low:
-            agencies = slugs
-            break
-    if not agencies:
-        agencies = ("astana", "almaty-ugask")
+    agencies = _resolve_gask_agencies(city)
 
     matches: list[dict] = []
     seen_ids: set[str] = set()

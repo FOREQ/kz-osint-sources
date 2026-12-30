@@ -1,8 +1,8 @@
 """MCP-сервер kz-osint-sources: казахстанские открытые источники как инструменты.
 
 Запуск (stdio):
-    python mcp/server.py              запустить сервер (все 152 инструмента)
-    python mcp/server.py --compact    компактный режим (24 инструмента по темам, с запасом под лимит 28/32)
+    python mcp/server.py              запустить сервер (все 165 инструментов)
+    python mcp/server.py --compact    компактный режим (27 инструментов по темам, с запасом под лимит 28/32)
     python mcp/server.py --minimal    минимальный режим (2 инструмента kz_catalog + kz_call, ленивая загрузка)
     python mcp/server.py --list       показать инструменты и выйти
     python mcp/server.py --compact --list
@@ -152,6 +152,12 @@ SOURCES: list[Source] = [
            "(market-backend.aixkz.com, aixkz.com). Поиск компании МФЦА по названию или БИН: find_aifc_company, "
            "карточка с лицензиями/ролями/акционерами: get_aifc_company; эмитенты, бумаги, проспекты и новости AIX: "
            "find_aix_issuer, list_aix_securities, get_aix_security, get_aix_announcements."),
+    Source("companies", "minerals_eqazyna", "minerals", "https://minerals.e-qazyna.kz",
+           "Недропользование РК (minerals.e-qazyna.kz)",
+           ("search_subsoil_users", "get_subsoil_user", "search_licenses",
+            "search_contracts", "get_license_or_contract", "search_mineral_objects"),
+           "Открытые реестры недропользователей, лицензий (ОПИ/ТПИ), контрактов, объектов ТПИ и углеводородов "
+           "(УВС), исполнение ЛКУ (план/факт) и нарушения без входа и капчи. ИИН и ФИО частных лиц скрываются."),
     # Земля
     Source("land", "egkn_gov4c", "egkn", "https://map.gov4c.kz/egkn", "Публичная кадастровая карта ЕГКН",
            ("search", "get_parcel", "parcels_at", "parcels_at_xy", "find_district", "list_districts", "wms_map_url"),
@@ -193,6 +199,10 @@ SOURCES: list[Source] = [
            "Для поиска ведомственных приказов и отчетов вызывайте govkz_search_documents и govkz_get_document "
            "(прямые ссылки на PDF/DOCX); для новостей и пресс-релизов - govkz_search_news и govkz_get_news_item; "
            "для БИН, руководства, комитетов и подведомственных организаций - govkz_get_structure."),
+    Source("law", "sud_gov_kz", "sud", "https://sud.gov.kz", "Верховный Суд РК (судебная практика и публикации)",
+           ("list_practice_reviews", "list_plenary_resolutions", "search_site"),
+           "Открытые обзоры судебной практики (DOCX/PDF), постановления пленарного заседания и поиск "
+           "публикаций на sud.gov.kz. Поиск конкретных дел по БИН в Судебном кабинете (portal-sot.kz) требует ЭЦП."),
     # Бюджет и обращения
     Source("budget", "budget_egov", "budget", "https://budget.egov.kz", "Открытые бюджеты",
            ("search_budget", "get_budget_program")),
@@ -244,6 +254,12 @@ SOURCES: list[Source] = [
            "Только открытые вакансии работодателей и рыночные вилки зарплат (резюме и личные контакты "
            "не собираются). Фильтр employer принимает название компании или код pou (поиск по 12-значному "
            "БИН на сайте не индексируется). Для сводки зарплат по профессии и региону вызывайте enbek_salary_summary."),
+    Source("economy", "ardfm", "ardfm", "https://www.gov.kz/memleket/entities/ardfm",
+           "АРРФР, финрегулятор РК (лицензии и черный список)",
+           ("check_financial_org", "check_blacklist", "list_licensed", "search_enforcement_news"),
+           "Проверка банков, страховых, брокеров, УИП, МФО/ломбардов/КТ, коллекторов и черный список "
+           "нелицензированных проектов и финансовых пирамид АРРФР (doc 318075, 282950, 230091 и SSR-реестры gov.kz). "
+           "Для сквозной проверки за 1 шаг вызывайте ardfm_check_financial_org."),
     # Домены
     Source("whois", "nic_kz", "nic", "https://nic.kz/ru/whois", "KazNIC, реестр .kz",
            ("whois_kz", "rdap_kz", "whois_port43", "new_domains")),
@@ -814,6 +830,8 @@ _COMPACT_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
     "organization": ("query", "q", "bin", "iin_bin", "org", "company"),
     "bin_or_name_or_id": ("bin_or_name", "object_id", "query", "q", "bin", "organization"),
     "bin_or_name": ("query", "q", "bin", "organization"),
+    "query_or_bin": ("query", "q", "bin", "bin_number", "bin_or_name", "name", "organization"),
+    "owner_bin": ("bin", "bin_number", "iin_bin"),
     "bin_number": ("bin", "iin_bin", "query", "q"),
     "company_id_or_bin": ("bin", "company_id", "query", "q", "id"),
     "sec_code": ("ticker", "symbol", "code", "query"),
@@ -984,7 +1002,7 @@ def _tool_name_for(src: Source, func_name: str) -> str:
 
 
 def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
-    """Группирует все 152 функции в 24 инструмента по темам и источникам.
+    """Группирует все 165 функций в 27 инструментов по темам и источникам.
     Укладывается с запасом в общий лимит 32 MCP-инструментов ChatGPT Desktop / Codex
     (с учетом 4 встроенных инструментов node_repl остается <= 28 слотов)."""
     all_tools = load_tools()
@@ -1201,8 +1219,8 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
         (
             "kz_catalog",
             kz_catalog,
-            "Список всех 24 тематических групп (33 источника, 152 инструмента) kz-osint. "
-            "Без аргументов выводит все источники; с source='developers'|'zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
+            "Список всех 27 тематических групп (36 источника, 165 инструмента) kz-osint. "
+            "Без аргументов выводит все источники; с source='developers'|'ardfm'|'minerals'|'sud'|'zan'|'egkn'|'zakup'|'stat'|'kase'|'dfo'|'eqazyna'|'aifc_aix'|'govkz'|'enbek'|'nbk'|'nic'|... "
             "показывает точные сигнатуры и параметры для kz_call.",
             dummy_src,
         ),
@@ -1235,8 +1253,13 @@ INSTRUCTIONS = (
     "data_egov(lookup_bin/check_false_deals/check_unreliable для проверки БИН, банкротов и налоговых долгов КГД без ключа).\n"
     "- Застройщики, новостройки и ЖК РК (добросовестность, гарантия КЖК, отставания, черные списки, госэкспертиза до КЖК): "
     "developers(audit_developer, search_projects, get_project, check_blacklists, search_expertise, search_ecoportal).\n"
-    "- Госорганы, ведомственные приказы и пресс-релизы: govkz(list_ministries, search_documents, get_document, "
-    "search_news, get_structure).\n"
+    "- Недропользование РК (реестры недропользователей, лицензии ОПИ/ТПИ, контракты, ЛКУ, месторождения ТПИ/УВС): "
+    "minerals(search_subsoil_users, get_subsoil_user, search_licenses, search_contracts, get_license_or_contract, search_mineral_objects).\n"
+    "- Финрегулятор АРРФР (банки, страховые, брокеры, МФО/ломбарды/КТ, коллекторы, черный список пирамид/нелегалов): "
+    "ardfm(check_financial_org, check_blacklist, list_licensed, search_enforcement_news).\n"
+    "- Госорганы, ведомственные приказы, пресс-релизы и обзоры судебной практики Верховного Суда: "
+    "govkz(list_ministries, search_documents, get_document, search_news, get_structure), "
+    "sud(list_practice_reviews, list_plenary_resolutions, search_site).\n"
     "- Госзакупки, тендеры, контракты, договоры, техспецификации: zakup(search_contracts с organization='<БИН или название>', "
     "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(get_announcement_files/read_document), "
     "zakup(search_lots/search_announcements).\n"

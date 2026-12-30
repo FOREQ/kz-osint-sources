@@ -534,5 +534,219 @@ class EgknZakupDialogRegressionTests(unittest.TestCase):
                 dialog_egov.search_dialog()
 
 
+class NewSourcesSectionBFaultAndPrivacyTests(unittest.TestCase):
+    def test_ardfm_blacklist_parsing_privacy_and_verdicts(self) -> None:
+        import ardfm  # noqa: PLC0415
+
+        # 1. ИИН физлица должен отклоняться, а 12-значный БИН на 7/8 не должен портиться _mask_private
+        with self.assertRaises(ValueError):
+            ardfm.check_financial_org("900101300123")
+        with self.assertRaises(ValueError):
+            ardfm.list_licensed("banks", query="900101300123")
+        self.assertEqual(ardfm._mask_private("890540001234"), "890540001234")
+        self.assertEqual(ardfm._mask_private("7500000000"), "7500000000")
+        self.assertEqual(ardfm._mask_private("contact@example.kz"), "[email]")
+        self.assertEqual(ardfm._mask_private("+7 701 555 44 33"), "[телефон]")
+
+        # 2. Не-PDF ответ вызывает LayoutChanged
+        with self.assertRaises(ardfm.LayoutChanged):
+            ardfm._extract_pdf_blocks(b"<html>502 Bad Gateway</html>")
+
+        # 3. Парсинг обоих разделов черного списка (брокеры + пирамиды) и маскирование телефонов
+        blocks = [
+            "№", "Компаниялар атауы / Наименование компании", "Веб-сайт",
+            "1", "FakeBroker Ltd +7 701 555 44 33", "https://fakebroker.example.com/",
+            "Список лиц, имеющих признаки деятельности по привлечению денег от граждан с обещанием гарантированного дохода",
+            "1", "Платформа «ТестПирамида»", "сайттың болуы туралы ақпарат жоқ / нет информации о наличии сайта",
+        ]
+        parsed = ardfm._parse_blacklist_blocks(blocks)
+        self.assertEqual(len(parsed), 2)
+        self.assertNotIn("555 44 33", parsed[0]["name"])
+        self.assertIn("[телефон]", parsed[0]["name"])
+        self.assertEqual(parsed[0]["website"], "https://fakebroker.example.com/")
+        self.assertIn("пирамид", parsed[1]["section"].lower())
+        self.assertIsNone(parsed[1]["website"])
+
+        # 4. SSR-реестр скрывает телефоны/email и падает с LayoutChanged на пустой верстке
+        ardfm._CACHE.clear()
+        ssr_html = """
+        <div class="financial-page__list">
+          <div class="collapse">
+            <div class="collapse__header">1. АО "Тест Банк"</div>
+            <div class="collapse__body">
+              <div>БИН</div><div>:</div><div>971240001315</div>
+              <div>Телефон</div><div>:</div><div>+7 727 123 45 67</div>
+              <div>E-mail</div><div>:</div><div>secret@example.kz</div>
+              <div>Адрес</div><div>:</div><div>г. Алматы, ул. Тестовая, 1</div>
+              <div>Интернет-ресурс</div><div>:</div><div>www.testbank.kz</div>
+            </div>
+          </div>
+        </div>
+        """
+        with mock.patch.object(ardfm.requests, "get", return_value=_mock_response(200, text=ssr_html)):
+            res = ardfm.list_licensed("banks", query="Тест")
+        self.assertEqual(res["matched_count"], 1)
+        row = res["items"][0]
+        self.assertEqual(row["bin"], "971240001315")
+        self.assertEqual(row["website"], "www.testbank.kz")
+        self.assertNotIn("123 45 67", str(row))
+        self.assertNotIn("secret@example.kz", str(row))
+
+        ardfm._CACHE.clear()
+        with mock.patch.object(ardfm.requests, "get", return_value=_mock_response(200, text="<html><body>empty</body></html>")):
+            with self.assertRaises(ardfm.LayoutChanged):
+                ardfm.list_licensed("banks")
+
+        # 5. Сводный вердикт BLACKLISTED при частичной ошибке и CHECK_FAILED при полном отказе
+        with (
+            mock.patch.object(ardfm, "check_blacklist", return_value={"updated_date": "2026-07-22", "items": [parsed[0]]}),
+            mock.patch.object(ardfm, "list_licensed", side_effect=RuntimeError("timeout")),
+            mock.patch.object(ardfm, "search_enforcement_news", return_value=[]),
+        ):
+            chk = ardfm.check_financial_org("FakeBroker")
+        self.assertEqual(chk["verdict"], "BLACKLISTED")
+        self.assertIn("registry_banks", chk["errors"])
+
+        with (
+            mock.patch.object(ardfm, "check_blacklist", side_effect=RuntimeError("down")),
+            mock.patch.object(ardfm, "list_licensed", side_effect=RuntimeError("down")),
+            mock.patch.object(ardfm, "search_enforcement_news", side_effect=RuntimeError("down")),
+        ):
+            chk_err = ardfm.check_financial_org("SomeOrg")
+        self.assertEqual(chk_err["verdict"], "CHECK_FAILED")
+
+    def test_sud_gov_kz_reviews_search_masking_and_layout_changed(self) -> None:
+        import sud_gov_kz  # noqa: PLC0415
+
+        html_reviews = """
+        <html><body>
+          <header><a href="/sites/default/files/menu_doc.pdf">Меню</a></header>
+          <main>
+            <a href="/sites/default/files/tax_review.docx">Анализ судебной практики по налоговым вопросам</a>
+            <a href="/sites/default/files/bankruptcy.pdf">Обобщение по банкротству</a>
+          </main>
+        </body></html>
+        """
+        with mock.patch.object(sud_gov_kz.requests, "get", return_value=_mock_response(200, text=html_reviews)):
+            res = sud_gov_kz.list_practice_reviews(query="налог")
+        self.assertEqual(res["total"], 2)
+        self.assertEqual(res["matched"], 1)
+        self.assertEqual(res["items"][0]["ext"], "docx")
+        self.assertTrue(res["items"][0]["url"].startswith("https://sud.gov.kz/"))
+
+        with mock.patch.object(sud_gov_kz.requests, "get", return_value=_mock_response(200, text="<html><body>no docs</body></html>")):
+            with self.assertRaises(sud_gov_kz.LayoutChanged):
+                sud_gov_kz.list_practice_reviews()
+
+        html_search = """
+        <html><body><ol class="search-results">
+          <li>
+            <h3><a href="/rus/news/itogi-2026">Итоги правосудия ИИН 850101300123</a></h3>
+            <p class="search-snippet">Контакт +7 701 999 88 77 и сводка за 2026 год</p>
+          </li>
+        </ol></body></html>
+        """
+        with mock.patch.object(sud_gov_kz.requests, "get", return_value=_mock_response(200, text=html_search)):
+            sr = sud_gov_kz.search_site("итоги")
+        self.assertEqual(sr["count"], 1)
+        self.assertNotIn("850101300123", sr["items"][0]["title"])
+        self.assertNotIn("999 88 77", sr["items"][0]["snippet"])
+
+        # Пустой поиск Drupal не должен подхватывать боковое меню/посторонние новости
+        html_empty_search = """
+        <html><body>
+          <aside><a href="/rus/news/unrelated-news">Посторонняя новость из сайдбара</a></aside>
+          <main><p>По вашему запросу ничего не найдено.</p></main>
+        </body></html>
+        """
+        with mock.patch.object(sud_gov_kz.requests, "get", return_value=_mock_response(200, text=html_empty_search)):
+            sr_empty = sud_gov_kz.search_site("несуществующийзапрос123")
+        self.assertEqual(sr_empty["count"], 0)
+        self.assertEqual(sr_empty["items"], [])
+
+    def test_minerals_eqazyna_privacy_card_parsing_and_validation(self) -> None:
+        import minerals_eqazyna  # noqa: PLC0415
+
+        # 1. ИИН физлица отклоняется в get_subsoil_user
+        with self.assertRaises(ValueError):
+            minerals_eqazyna.get_subsoil_user("560303300736")
+        with self.assertRaises(ValueError):
+            minerals_eqazyna.search_mineral_objects(kind="unknown")
+
+        # 2. В списке недропользователей ИИН/ФИО физлица маскируются, а БИН юрлица остается
+        list_html = """
+        <html><body><table>
+          <thead><tr><th>Действия</th><th>БИН/ИИН</th><th>Наименование</th><th>Период</th><th>Статус</th><th>Тип</th></tr></thead>
+          <tbody>
+            <tr><td><a href="/ru/guest/reestr/applicant/list/560303300736">Просмотр</a></td><td>560303300736</td><td>Иванов Иван</td><td>2024-2030</td><td>Активный</td><td>Физическое лицо</td></tr>
+            <tr><td><a href="/ru/guest/reestr/applicant/list/190160001234">Просмотр</a></td><td>190160001234</td><td>ИП Петров Петр</td><td>2024-2030</td><td>Активный</td><td>ИП</td></tr>
+            <tr><td><a href="/ru/guest/reestr/applicant/list/060740007346">Просмотр</a></td><td>060740007346</td><td>ТОО "Мадина-2030"</td><td>2023-2033</td><td>Активный</td><td>Юридическое лицо</td></tr>
+          </tbody>
+        </table></body></html>
+        """
+        with mock.patch.object(minerals_eqazyna.requests, "get", return_value=_mock_response(200, text=list_html)):
+            res = minerals_eqazyna.search_subsoil_users(query="Тест")
+        self.assertEqual(res["count"], 3)
+        self.assertEqual(res["items"][0]["bin"], "[ИИН скрыт]")
+        self.assertNotIn("Иванов", res["items"][0]["name"])
+        self.assertIsNone(res["items"][0]["url"])
+        self.assertEqual(res["items"][1]["bin"], "[ИИН скрыт]")
+        self.assertNotIn("Петров", res["items"][1]["name"])
+        self.assertEqual(res["items"][2]["bin"], "060740007346")
+        self.assertEqual(res["items"][2]["name"], 'ТОО "Мадина-2030"')
+        self.assertEqual(minerals_eqazyna._mask_private("890540001234"), "890540001234")
+
+        # 3. Карточка недропользователя не перезаписывает имя меткой "ИИН/БИН:" и не утекает ФИО бенефициара
+        card_html = """
+        <html><body>
+          <div>ТОО "Мадина-2030"</div>
+          <div>060740007346</div>
+          <div>Акмолинская область</div>
+          <div>2</div><div>действующих лицензий и контрактов</div>
+          <div>0</div><div>заявок на рассмотрении</div>
+          <div>ИИН/БИН:</div><div>060740007346</div>
+          <a href="/ru/guest/reestr/contract/list/292665190838000000/View">Лицензия ОПИ: 47</a>
+          <table>
+            <thead><tr><th>Номер</th><th>Статья</th><th>Ед.</th><th>План сист</th><th>Источник</th><th>План</th><th>Факт</th><th>%</th><th>Разница</th><th>Статус</th></tr></thead>
+            <tbody><tr><td>1</td><td>Расходы на добычу</td><td>тыс. тг</td><td>100</td><td>план</td><td>100</td><td>50</td><td>50</td><td>-50</td><td>OK</td></tr></tbody>
+          </table>
+        </body></html>
+        """
+        with mock.patch.object(minerals_eqazyna.requests, "get", return_value=_mock_response(200, text=card_html)):
+            card = minerals_eqazyna.get_subsoil_user("060740007346")
+        self.assertEqual(card["name"], 'ТОО "Мадина-2030"')
+        self.assertEqual(card["region"], "Акмолинская область")
+        self.assertEqual(card["active_licenses_count"], 2)
+        self.assertEqual(len(card["contracts_and_licenses"]), 1)
+        self.assertEqual(card["lku_obligations_total"], 1)
+
+    def test_developers_20_regions_gask_and_blacklists(self) -> None:
+        for city, expected_gask in (
+            ("астана", "astana-kkgs"),
+            ("алматы", "almaty-ugask"),
+            ("шымкент", "shymkent-kurylys-bakylau"),
+            ("караганда", "karaganda-gask"),
+            ("актау", "mangystau-gzk"),
+            ("атырау", "atyrau-saulet-bakylau"),
+            ("актобе", "aktobe-gask"),
+            ("костанай", "kostanai-memleket-saulet"),
+            ("павлодар", "pavlodar-bakylau"),
+            ("семей", "abay-inspection"),
+            ("талдыкорган", "zhetysu-gask"),
+            ("жезказган", "ulytau-gask"),
+        ):
+            self.assertIn(city, developers_kz._GASK_AGENCIES)
+            self.assertIn(expected_gask, developers_kz._GASK_AGENCIES[city])
+        self.assertIn("караганда", developers_kz._AKIMAT_BLACKLIST_NEWS)
+        self.assertIn("актобе", developers_kz._AKIMAT_BLACKLIST_NEWS)
+        # Проверка отсутствия коллизии "ско" внутри "Алматинской/Акмолинской/Абайской области" и казахских букв
+        self.assertEqual(developers_kz._resolve_gask_agencies("Алматинской области"), ("almobl-memleket-saulet", "almobl"))
+        self.assertEqual(developers_kz._resolve_gask_agencies("Акмолинской области"), ("aqmola-gask", "aqmola"))
+        self.assertEqual(developers_kz._resolve_gask_agencies("Абайской области"), ("abay-inspection", "abay"))
+        self.assertEqual(developers_kz._resolve_gask_agencies("СКО"), ("sko-gask", "sko"))
+        self.assertEqual(developers_kz._resolve_gask_agencies("область Жетісу"), ("zhetysu-gask", "zhetysu-oblysy"))
+        self.assertEqual(developers_kz._resolve_gask_agencies("область Ұлытау"), ("ulytau-gask", "ulytau"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

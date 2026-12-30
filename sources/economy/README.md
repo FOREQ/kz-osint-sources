@@ -101,3 +101,24 @@
 3. В сетевой панели найти новый запрос с нужными данными (JSON, XML, XLSX или HTML) и повторить его со страницы через `fetch`, чтобы убедиться, что он работает без cookie.
 4. Поправить адрес, параметры или разбор в модуле, обновить строку "Что проверено" с датой в начале файла и таблицу в этом README.
 5. Прогнать модуль (`python <модуль>.py`) и сверить цифры с тем, что видно на сайте.
+
+
+## АРРФР (`ardfm.py`)
+
+Агентство РК по регулированию и развитию финансового рынка на `gov.kz/memleket/entities/ardfm`. Проверено 31.12.2026 (без входа, ключа и капчи).
+
+| Функция | Запрос | Что возвращает |
+|---|---|---|
+| `check_blacklist(query, limit)` | GET `/api/v1/public/content-manager/documents/318075` + PDF | черный список организаций с признаками нелицензированной деятельности и финпирамид |
+| `list_licensed(category, query, limit)` | SSR `/memleket/entities/ardfm/financial-organizations/<id>` или XLSX (`282950`, `230091`) | реестры банков (`banks`), страховых (`insurance`), брокеров (`brokers`), УИП (`investment_managers`), МФО/ломбардов/КТ (`mfo`), коллекторов (`collectors`) и др. |
+| `search_enforcement_news(query, limit)` | GET `/api/v2/search?content_type=news&projects=ardfm` | новости о лишении/приостановлении лицензий и предупреждения АРРФР |
+| `check_financial_org(query_or_bin)` | сводный вызов по черному списку, 6 реестрам и новостям | итоговый вердикт (`BLACKLISTED`, `LICENSED`, `LICENSED_WITH_RESTRICTIONS`, `ENFORCEMENT_MENTIONED`, `NOT_FOUND_IN_ARDFM`) |
+
+Приватность: номера телефонов, личные email и ИИН физлиц не возвращаются и маскируются.
+
+Контрольные значения на 31.12.2026:
+- `check_blacklist("Halykcompany")`: `found=True`, `total_in_blacklist=299`, обновлено `2026-07-22`, №13 `Halykcompany` (`http://halykcompany.com/`).
+- `check_blacklist("Каспий нефть")`: `found=True`, раздел финпирамид, №72 `Платформа «Каспий нефть»`.
+- `list_licensed("banks", query="Kaspi")`: 24 банка в реестре, `АО "Kaspi Bank"`, БИН `971240001315`.
+- `list_licensed("mfo", query="200640010377")`: 895 записей в XLSX (`doc 282950`), `ТОО "МФО "Кредит Time"`, лицензия `04.21.0001.М`.
+- `list_licensed("collectors", query="160940014707")`: 198 коллекторских агентств (`doc 230091`).

@@ -180,3 +180,25 @@ X-Portal-Token: <токен>
 | `lookup_bin(bin_number)` | GET `kgd.gov.kz/services/isnaportal/open-api/knp-taxpayer` | название юрлица (ru/kk/en), РНН, тип `UL` без токена |
 | `check_false_deals(bin_number)` | GET `/open-api/false-deal` | сделки без фактического выполнения работ |
 | `check_unreliable(bin_number, region, categories)` | GET `/open-api/taxpayer-data/export[/excel]` | проверка в XLSX-реестрах КГД по региону ДГД (`BANKRUPT`, `INACTIVE`, `PSEUDO_ENTERPRISE`, `AGENT_TAX_OVERDUE`, `ABSENT_ADDRESS`) без личных ИИН физлиц |
+
+
+## Недропользование РК (`minerals_eqazyna.py`)
+
+Единая платформа недропользования `https://minerals.e-qazyna.kz` (гостевой доступ без входа, ЭЦП и капчи). Проверено 31.12.2026.
+
+| Функция | Запрос | Что возвращает |
+|---|---|---|
+| `search_subsoil_users(query, bin_number, page, limit)` | GET `/ru/guest/reestr/applicant/list?oq=&...` | реестр недропользователей (ИИН/ФИО физлиц скрываются) |
+| `get_subsoil_user(bin_number)` | GET `/ru/guest/reestr/applicant/list/<БИН>` | карточка юрлица: лицензии/контракты, исполнение ЛКУ (план/факт), уведомления и нарушения (без ФИО бенефициаров-физлиц) |
+| `search_licenses(query, owner_bin, number, page, limit)` | GET `/ru/guest/reestr/license/list?oq=&...` | лицензии на добычу и разведку (ОПИ/ТПИ) |
+| `search_contracts(query, owner_bin, number, page, limit)` | GET `/ru/guest/reestr/contract/list?oq=&...` | контракты на недропользование (ТПИ/УВС) |
+| `get_license_or_contract(object_id)` | GET `/ru/guest/reestr/contract/list/<id>/View` | карточка лицензии/контракта (статус, недропользователь, рабочий орган, сроки) |
+| `search_mineral_objects(query, kind, page, limit)` | GET `/ru/guest/reestr/objects-tpi/list` или `objects-hc/list` | участки и месторождения ТПИ (`tpi`) и углеводородов (`hc`) |
+
+Контрольные значения на 31.12.2026:
+- `search_subsoil_users(query="ПетроКазахстан")`: БИН `940540000210` (`АО "ПетроКазахстан Кумколь Ресорсиз"`).
+- `get_subsoil_user("060740007346")`: `ТОО "Мадина-2030"`, Акмолинская область, 2 действующие лицензии ОПИ, таблицы ЛКУ, уведомлений и нарушений.
+- `search_contracts(query="Каз")`: включает `6319-ТПИ` (`ТОО "KAZ Minerals Aktogay"`).
+- `get_license_or_contract("346585734551000000")`: `Лицензия на добычу ОПИ: №33 от 09.11.2026`, `ТОО "Дерикар"` (`941140001128`), статус `Активный`.
+
+Обновление `developers_kz.py` (31.12.2026): мониторинг ГАСК/акиматов на `gov.kz` расширен на все 20 регионов и городов РК (`astana-kkgs`, `almaty-ugask`, `shymkent-kurylys-bakylau`, `karaganda-gask`, `mangystau-gzk`, `atyrau-saulet-bakylau`, `aktobe-gask`, `kostanai-memleket-saulet`, `pavlodar-bakylau`, `vko-gask`, `bko-saulet`, `almobl-memleket-saulet`, `aqmola-gask`, `zhambyl-memleket-saulet`, `kyzylorda-memleket-saulet`, `sko-gask`, `baqylau-turkestan`, `zhetysu-gask`, `ulytau-gask`, `abay-inspection`), добавлены региональные списки нарушителей Караганды (`526580`) и Актобе (`814987`).
