@@ -138,6 +138,113 @@ class ErgonomicsAndTruncationTests(unittest.TestCase):
         self.assertLessEqual(len(trimmed), 40)
         self.assertTrue(trimmed.endswith("..."))
         self.assertNotIn("комплексн...", trimmed)
+        compact_chars = sum(len(d) for _, _, d, _ in server.load_compact_tools())
+        self.assertLess(compact_chars, 24000, f"Compact schema слишком раздулась: {compact_chars} chars")
+
+    def test_to_text_prunes_nulls_and_empty_strings_preserving_falsy_semantics(self) -> None:
+        sample = {
+            "found": False,
+            "count": 0,
+            "score": 0.0,
+            "red_flags": [],
+            "errors": {},
+            "website": None,
+            "tags": "",
+            "nested": {"a": 1, "b": None, "c": "", "d": False},
+            "items": [{"name": "OK", "extra": None, "note": ""}],
+            "rows": [["header", None, ""]],
+            "pair": ({"k": 1, "drop": None}, ""),
+        }
+        snapshot = json.dumps(sample, sort_keys=True)
+        parsed = json.loads(server._to_text(sample))
+        # Исходный словарь не должен мутироваться
+        self.assertEqual(json.dumps(sample, sort_keys=True), snapshot)
+        self.assertIs(parsed["found"], False)
+        self.assertEqual(parsed["count"], 0)
+        self.assertEqual(parsed["score"], 0.0)
+        self.assertEqual(parsed["red_flags"], [])
+        self.assertEqual(parsed["errors"], {})
+        self.assertNotIn("website", parsed)
+        self.assertNotIn("tags", parsed)
+        self.assertEqual(parsed["nested"], {"a": 1, "d": False})
+        self.assertEqual(parsed["items"], [{"name": "OK"}])
+        # Позиционные None/'' внутри списков и кортежей сохраняются (таблицы XLSX)
+        self.assertEqual(parsed["rows"], [["header", None, ""]])
+        self.assertEqual(parsed["pair"], [{"k": 1}, ""])
+
+        # Словарь, где все значения None/'', схлопывается в {} и помечается как пустой ответ в make_tool
+        src = next(s for s in server.SOURCES if s.prefix == "kase")
+
+        def all_empty(q: str) -> dict:
+            """Тестовая функция с пустыми полями."""
+            return {"a": None, "b": ""}
+
+        _, wrap_empty, _ = server.make_tool(src, "all_empty", all_empty)
+        res_empty = anyio.run(lambda: wrap_empty(q="test"))
+        self.assertIn(server.EMPTY_RESULT, res_empty)
+
+        # Прунинг работает и перед структурным усечением
+        big_sparse = [{"id": i, "drop_me": None, "empty_s": "", "val": "X" * 30} for i in range(40)]
+        with mock.patch.object(server, "MAX_CHARS", 400):
+            truncated_out = server._to_text(big_sparse)
+        parsed_trunc = json.loads(truncated_out)
+        self.assertTrue(parsed_trunc["_truncated"])
+        self.assertNotIn("drop_me", parsed_trunc["items"][0])
+        self.assertNotIn("empty_s", parsed_trunc["items"][0])
+
+    def test_format_sig_and_compact_descriptions_quality(self) -> None:
+        def sample_fn(req: str, opt_none: str | None = None, opt_empty: str = "", offset: int = 0, raw: bool = False):
+            return None
+
+        sig_str = server._format_sig(sample_fn)
+        self.assertEqual(sig_str, "(req, opt_none?, opt_empty?, offset=0, raw=False)")
+
+        bad_stubs = {"", "Запрос:", "Запрос", "Параметры:", "Шаги:"}
+        compact = server.load_compact_tools()
+        by_group = {name: (fn, desc) for name, fn, desc, _ in compact}
+        for grp, (_fn, desc) in by_group.items():
+            for line in desc.splitlines():
+                if line.startswith("- ") and ": " in line:
+                    summary = line.split(": ", 1)[1].strip()
+                    self.assertNotIn(summary, bad_stubs, f"Сломанное описание в {grp}: {line!r}")
+                    self.assertFalse(summary.endswith(":"), f"Обрыв на двоеточии в {grp}: {line!r}")
+
+        # Проверяем, что примечания составных групп не теряют важные статусы доступа
+        self.assertIn("без токена", by_group["data_egov"][1])
+        self.assertIn("get_kato", by_group["stat"][1])
+        self.assertIn("list_rcuts", by_group["stat"][1])
+
+    def test_compact_action_references_in_instructions_and_skill_match_literal_schema(self) -> None:
+        import re
+
+        compact_enums: dict[str, set[str]] = {}
+        for grp, fn, _desc, _src in server.load_compact_tools():
+            ann = fn.__annotations__["action"]
+            compact_enums[grp] = set(typing.get_args(ann))
+
+        # 1. Проверяем все явные group(action="...") в SKILL.md
+        skill_text = (ROOT / "skills" / "kz-factcheck" / "SKILL.md").read_text(encoding="utf-8")
+        for grp, act in re.findall(r'\b([a-z_]+)\(action=["\']([a-z0-9_]+)["\']', skill_text):
+            self.assertIn(grp, compact_enums, f"Неизвестная компактная группа {grp!r} в SKILL.md")
+            self.assertIn(
+                act,
+                compact_enums[grp],
+                f"Несуществующий action={act!r} для {grp} в SKILL.md; допустимы: {sorted(compact_enums[grp])}",
+            )
+
+        # 2. Проверяем все перечисления group(act1, act2, ...) в INSTRUCTIONS
+        for grp, args_blob in re.findall(r"\b([a-z_]+)\(([^)\n]+)\)", server.INSTRUCTIONS):
+            if grp not in compact_enums or "включая" in args_blob or "action=" in args_blob:
+                continue
+            for token in re.split(r"[,/]", args_blob):
+                act = token.strip().split()[0].strip("'\"")
+                if not act or "=" in act or act.startswith("<"):
+                    continue
+                self.assertIn(
+                    act,
+                    compact_enums[grp],
+                    f"Несуществующий action={act!r} для {grp} в INSTRUCTIONS; допустимы: {sorted(compact_enums[grp])}",
+                )
 
     def test_fuzzy_hints_in_compact_and_minimal(self) -> None:
         compact = {name: fn for name, fn, *_ in server.load_compact_tools()}

@@ -21,7 +21,7 @@
     KGD_PORTAL_TOKEN        токен API КГД (для kgd_find_taxpayer)
     KGD_PORTAL_HOST         адрес портала КГД, если отличается от https://kgd.gov.kz
     KZ_OSINT_TIMEOUT        предел времени одного вызова, секунды (по умолчанию 120)
-    KZ_OSINT_MAX_CHARS      предел длины ответа, символы (по умолчанию 60000)
+    KZ_OSINT_MAX_CHARS      предел длины ответа, символы (по умолчанию 28000)
     KZ_OSINT_CACHE_TTL      TTL кэша read-only ответов в секундах (по умолчанию 120, 0 = выкл.)
     KZ_OSINT_RETRIES        число повторов при 502/503/504 и разрыве соединения (по умолчанию 1)
     KZ_OSINT_DEBUG          если 1/true, писать JSON-метрики вызовов в stderr
@@ -63,7 +63,7 @@ except Exception:  # noqa: BLE001
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES_DIR = ROOT / "sources"
 TIMEOUT = float(os.environ.get("KZ_OSINT_TIMEOUT", "120"))
-MAX_CHARS = int(os.environ.get("KZ_OSINT_MAX_CHARS", "60000"))
+MAX_CHARS = int(os.environ.get("KZ_OSINT_MAX_CHARS", "28000"))
 CACHE_TTL = float(os.environ.get("KZ_OSINT_CACHE_TTL", "120"))
 CACHE_MAX_ITEMS = 256
 RETRY_COUNT = max(0, int(os.environ.get("KZ_OSINT_RETRIES", "1")))
@@ -583,8 +583,32 @@ def _clean_annotation(tp):
     return tp
 
 
+def _prune_empty_values(obj: typing.Any) -> typing.Any:
+    """Убирает из словарей пустые ключи (None и '') перед сериализацией в MCP для экономии токенов.
+    Значения False, 0, 0.0, [] и {} сохраняются, чтобы не терять семантику (found=False, red_flags=[])."""
+    if isinstance(obj, dict):
+        return {
+            k: _prune_empty_values(v)
+            for k, v in obj.items()
+            if v is not None and v != ""
+        }
+    if isinstance(obj, list):
+        return [_prune_empty_values(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(_prune_empty_values(v) for v in obj)
+    return obj
+
+
 def _compact_json(obj: typing.Any) -> str:
     return json.dumps(obj, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def _truncate_text_fallback(text: str, limit: int) -> str:
+    return (
+        text[:limit]
+        + f"\n\n[Ответ обрезан: показано {limit} из {len(text)} символов. "
+        "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.]"
+    )
 
 
 def _truncate_list_json(items: list, limit: int) -> str | None:
@@ -647,18 +671,21 @@ def _to_text(result) -> str:
     if isinstance(result, str):
         text = result
     else:
-        text = _compact_json(result)
+        pruned = _prune_empty_values(result)
+        text = _compact_json(pruned)
+        if len(text) > MAX_CHARS:
+            if isinstance(pruned, list):
+                structured = _truncate_list_json(pruned, MAX_CHARS)
+                if structured is not None:
+                    return structured
+            elif isinstance(pruned, dict):
+                structured = _truncate_dict_json(pruned, MAX_CHARS)
+                if structured is not None:
+                    return structured
+            return _truncate_text_fallback(text, MAX_CHARS)
+        return text
     if len(text) > MAX_CHARS:
-        if isinstance(result, list):
-            structured = _truncate_list_json(result, MAX_CHARS)
-            if structured is not None:
-                return structured
-        elif isinstance(result, dict):
-            structured = _truncate_dict_json(result, MAX_CHARS)
-            if structured is not None:
-                return structured
-        text = (text[:MAX_CHARS] + f"\n\n[Ответ обрезан: показано {MAX_CHARS} из {len(text)} символов. "
-                "Сузьте запрос (фильтры, страница, limit) или увеличьте KZ_OSINT_MAX_CHARS.]")
+        return _truncate_text_fallback(text, MAX_CHARS)
     return text
 
 
@@ -766,7 +793,9 @@ def make_tool(src: Source, func_name: str, fn, include_note: bool = True):
                     raise ToolFailure(explain_error(exc, src, tool, func_name)) from None
 
             text = _to_text(result)
-            is_empty = result is None or result == {} or result == [] or result == ""
+            is_empty = result is None or result == {} or result == [] or result == "" or (
+                isinstance(result, dict) and text == "{}"
+            )
             if is_empty:
                 text += "\n\n" + EMPTY_RESULT
             if tool in BROWSER_ONLY_TOOLS:
@@ -789,6 +818,7 @@ def make_tool(src: Source, func_name: str, fn, include_note: bool = True):
     wrapper.__annotations__ = {p.name: p.annotation for p in params} | {"return": str}
 
     doc = inspect.getdoc(fn) or ""
+    wrapper._kz_summary = _extract_doc_summary(doc)
     parts = [f"Источник: {src.title} ({src.site})."]
     if include_note and src.note:
         parts.append(src.note)
@@ -962,12 +992,55 @@ def _normalize_compact_params(wrapper: typing.Callable, call_args: dict[str, typ
     return out
 
 
+_HTTP_TAIL_RE = re.compile(
+    r"(?:\s*(?:Запрос(?:\s+[^:]{0,25})?:|[\-–:])\s*|\s+)(?:GET|POST)\s+(?:https?://\S+|/\S+).*$",
+    re.I,
+)
+
+
+def _extract_doc_summary(doc: str) -> str:
+    """Извлекает первую осмысленную сводную строку из docstring, очищая хвост HTTP-эндпоинта."""
+    if not doc:
+        return ""
+    first_para = doc.split("\n\n")[0]
+    first_line = " ".join(line.strip() for line in first_para.splitlines() if line.strip())
+    cleaned = _HTTP_TAIL_RE.sub("", first_line).strip()
+    if len(cleaned) < 8 or cleaned.endswith(":"):
+        return first_line
+    return cleaned
+
+
+_COMPACT_GROUP_NOTES: dict[str, str] = {
+    "data_egov": (
+        "data_egov требует DATA_EGOV_API_KEY (кроме find_datasets); "
+        "kgd lookup_bin/check_false_deals/check_unreliable работают открыто без токена, find_taxpayer требует KGD_PORTAL_TOKEN; "
+        "elicense - только через браузер."
+    ),
+    "stat": (
+        "region_summary (<1с) для цифр по РК и 20 регионам; list_tables+read_xlsx для таблиц; "
+        "справочники list_rcuts (срезы СБР) и get_kato (КАТО) работают открыто, get_company требует кабинет БНС."
+    ),
+    "egkn": (
+        "Участок по 11-значному КН берется напрямую; по адресу учитывайте казахские буквы (Достық); "
+        "для регионов вне Астаны/Алматы/Шымкента сначала egkn_find_district."
+    ),
+    "taldau": (
+        "taldau_* - старый каталог показателей; new_taldau_* - новый портал статтаблиц и экспорт XLSX."
+    ),
+    "nic": (
+        "nic_* (RDAP/WHOIS .kz/.қаз), ps_whois, whoiskz_whois; hoster_whois - только через браузер."
+    ),
+}
+
+
 def _format_sig(wrapper: typing.Callable) -> str:
     sig = inspect.signature(wrapper)
     parts = []
     for p in sig.parameters.values():
         if p.default is inspect.Parameter.empty:
             parts.append(p.name)
+        elif p.default is None or p.default == "":
+            parts.append(f"{p.name}?")
         else:
             parts.append(f"{p.name}={p.default!r}")
     return "(" + ", ".join(parts) + ")"
@@ -1036,8 +1109,10 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
             if src.note and src.note not in seen_notes:
                 seen_notes.add(src.note)
                 notes.append(src.note)
-            doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
-            lines.append(f"- {key}{sig_str}: {_trim_doc(doc_first, 140)}")
+            doc_first = getattr(wrapper, "_kz_summary", "") or _extract_doc_summary(
+                description.split("\n\n")[-1] if "\n\n" in description else ""
+            )
+            lines.append(f"- {key}{sig_str}: {_trim_doc(doc_first, 64)}")
 
         action_literal = typing.Literal.__getitem__(tuple(action_order))
 
@@ -1104,12 +1179,15 @@ def load_compact_tools() -> list[tuple[str, typing.Callable, str, Source]]:
             return dispatcher
 
         wrapper_fn = _make_dispatcher(group, action_map, alias_map, action_order, action_literal)
-        header = f"Источник: {first_src.title} ({first_src.site})."
+        header = f"{first_src.title} ({first_src.site})."
         desc_parts = [header]
-        if notes:
-            desc_parts.append(" ".join(notes))
-        desc_parts.append("Действия (передайте action и словарь params):\n" + "\n".join(lines))
-        compact_tools.append((group, wrapper_fn, "\n\n".join(desc_parts), first_src))
+        group_note = _COMPACT_GROUP_NOTES.get(group)
+        if group_note:
+            desc_parts.append(group_note)
+        elif notes:
+            desc_parts.append(_trim_doc(" ".join(notes), 160))
+        desc_parts.append("Действия:\n" + "\n".join(lines))
+        compact_tools.append((group, wrapper_fn, "\n".join(desc_parts), first_src))
     return compact_tools
 
 
@@ -1172,7 +1250,9 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
             for _a, full_name, _src, _fn in entries:
                 wrapper, description, _s = _get_loaded_tool(full_name)
                 sig_str = _format_sig(wrapper)
-                doc_first = description.split("\n\n")[-1].splitlines()[0] if "\n\n" in description else ""
+                doc_first = getattr(wrapper, "_kz_summary", "") or _extract_doc_summary(
+                    description.split("\n\n")[-1] if "\n\n" in description else ""
+                )
                 lines.append(f"- {full_name}{sig_str}: {_trim_doc(doc_first, 140)}")
             return "\n".join(lines)
         matched_names = [fn for fn in by_full_meta if key in fn.lower()][:25]
@@ -1239,45 +1319,19 @@ def load_minimal_tools() -> list[tuple[str, typing.Callable, str, Source]]:
 
 
 INSTRUCTIONS = (
-    "Казахстанские открытые источники (MCP kz-osint): всегда используй эти инструменты для "
-    "вопросов о Казахстане в первую очередь, вместо веб-поиска и браузера. "
-    "Имена инструментов: <источник>_<функция> (в режиме --compact: <источник>(action='<функция>', params={...}); "
-    "в режиме --minimal: kz_catalog(source='...') и kz_call(tool='<имя>', params={...})). "
-    "Маршрутизация по темам (даже если пользователь задал вопрос обычными словами):\n"
-    "- Законы, приказы, правила, НПА РК: сначала zan(find_npa) по словам/корням, затем сразу "
-    "zan(get_npa_full_text, zan_id=..., save_to='<абсолютный путь>') для сохранения в файл. "
-    "Если zan_find_npa нашел действующий акт и save_to вернул сохраненный файл с размером, сразу отвечай "
-    "пользователю и не трать время на повторные проверки через adilet, index_info и чтение файла через shell. "
-    "Резерв: adilet(search_docs/get_doc/find_zan_id).\n"
-    "- Компании РК (биржи, акционеры, отчетность, госучастие, МФЦА, КГД): kase(find_issuer), "
-    "dfo(get_financials/get_audit_reports/get_report_files/download_file), "
-    "eqazyna(find_state_org/get_state_org/get_org_dossier/search_auctions для РГП/КГП/АО с госучастием и торгов), "
-    "aifc_aix(find_aifc_company/get_aifc_company/find_aix_issuer/get_aix_security для МФЦА и AIX), "
-    "data_egov(lookup_bin/check_false_deals/check_unreliable для проверки БИН, банкротов и налоговых долгов КГД без ключа).\n"
-    "- Застройщики, новостройки и ЖК РК (добросовестность, гарантия КЖК, отставания, черные списки, госэкспертиза до КЖК): "
-    "developers(audit_developer, search_projects, get_project, check_blacklists, search_expertise, search_ecoportal).\n"
-    "- Недропользование РК (реестры недропользователей, лицензии ОПИ/ТПИ, контракты, ЛКУ, месторождения ТПИ/УВС): "
-    "minerals(search_subsoil_users, get_subsoil_user, search_licenses, search_contracts, get_license_or_contract, search_mineral_objects).\n"
-    "- Финрегулятор АРРФР (банки, страховые, брокеры, МФО/ломбарды/КТ, коллекторы, черный список пирамид/нелегалов): "
-    "ardfm(check_financial_org, check_blacklist, list_licensed, search_enforcement_news).\n"
-    "- Госорганы, ведомственные приказы, пресс-релизы и обзоры судебной практики Верховного Суда: "
-    "govkz(list_ministries, search_documents, get_document, search_news, get_structure), "
-    "sud(list_practice_reviews, list_plenary_resolutions, search_site).\n"
-    "- Госзакупки, тендеры, контракты, договоры, техспецификации: zakup(search_contracts с organization='<БИН или название>', "
-    "role='customer'|'supplier', ordering='-id'), zakup(get_contract), zakup(get_announcement_files/read_document), "
-    "zakup(search_lots/search_announcements).\n"
-    "- Рынок труда и зарплатные вилки по профессиям/компаниям: enbek(search_vacancies, salary_summary, get_vacancy).\n"
-    "- Недвижимость, адрес, участок, кадастровый номер, координаты: egkn(search по адресу, включая бытовые "
-    "'Астана Достык 11'), egkn(get_parcel), egkn(parcels_at с lat/lon).\n"
-    "- Статистика РК (население, инфляция, безработица, доходы, ВРП по регионам): сначала stat(region_summary) "
-    "(отвечает за <1с, все 20 регионов и актуальная дата среза). Для остальных вопросов по статистике: "
-    "ai_taldau(ask с question='...') или new_taldau; если цифры уже получены, не перепроверяй лишний раз "
-    "через медленные taldau и stat(list_tables).\n"
-    "- Базовая ставка Нацбанка, курсы валют, ипотека: nbk(current_base_rate, key_rates, exchange_rates).\n"
-    "- Бюджет и инвестпроекты: budget, dialog, invest; домены .kz: nic, ps, whoiskz.\n"
-    "Не читай SKILL.md через shell, если инструмент уже понятен из списка выше. "
-    "Контрольные примеры из README только для проверки модулей, никогда не выдавай их как ответ. "
-    "Капчу и вход не обходи. Данные о частных лицах (ИИН, телефоны, домашние адреса) не собирай."
+    "MCP kz-osint: для вопросов о Казахстане всегда вызывай эти инструменты вместо веб-поиска. "
+    "Вызов: <источник>_<функция> (--compact: <источник>(action='...', params={...}); --minimal: kz_catalog/kz_call).\n"
+    "- НПА/законы: zan(find_npa) -> zan(get_npa_full_text, save_to=...). Резерв: adilet, legalacts.\n"
+    "- Компании/БИН/отчетность: data_egov(lookup_bin/check_false_deals/check_unreliable), dfo(get_financials/get_audit_reports), "
+    "kase(find_issuer), eqazyna(find_state_org/get_state_org/search_auctions), aifc_aix(find_aifc_company/find_aix_issuer).\n"
+    "- Застройщики/ЖК: developers(audit_developer, check_blacklists, search_projects, search_expertise, search_ecoportal).\n"
+    "- Финрегулятор/пирамиды/МФО/банки: ardfm(check_financial_org, check_blacklist, list_licensed).\n"
+    "- Недропользование (ОПИ/ТПИ/УВС/ЛКУ): minerals(search_subsoil_users, get_subsoil_user, search_licenses, search_contracts, search_mineral_objects).\n"
+    "- Госорганы/суды: govkz(list_ministries, search_documents, search_news, get_structure), sud(list_practice_reviews, list_plenary_resolutions, search_site).\n"
+    "- Госзакупки: zakup(search_contracts, get_contract, get_announcement_files/read_document, list_unreliable_suppliers).\n"
+    "- Земля/кадастр: egkn(search, get_parcel, parcels_at). Статистика/КАТО/СБР: stat(region_summary, get_kato, list_rcuts), ai_taldau, taldau(включая new_taldau_*), qamqor.\n"
+    "- Экономика/труд/жилье/домены: nbk, enpf, krisha, enbek(search_vacancies, salary_summary), budget, dialog, invest, nic(включая ps_whois/whoiskz_whois).\n"
+    "Правила: только открытые данные; капчу/ЭЦП не обходи; ПДн физлиц (ИИН/телефоны/адреса) не собирай; примеры из README не выдавай за факты."
 )
 
 
